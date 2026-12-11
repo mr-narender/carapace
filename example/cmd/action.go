@@ -101,7 +101,7 @@ func init() {
 		"multiparts": carapace.ActionMultiParts(":", func(c carapace.Context) carapace.Action {
 			switch len(c.Parts) {
 			case 0:
-				return carapace.ActionValues("userA", "userB").Invoke(c).Suffix(":").ToA()
+				return carapace.ActionValues("userA", "userB").Suffix(":").Removable(':')
 			case 1:
 				return carapace.ActionValues("groupA", "groupB")
 			default:
@@ -116,15 +116,15 @@ func init() {
 					for index, entry := range cEntries.Parts {
 						keys[index] = strings.Split(entry, "=")[0]
 					}
-					return carapace.ActionValues("FILE", "DIRECTORY", "VALUE").Invoke(c).Filter(keys...).Suffix("=").ToA()
+					return carapace.ActionValues("FILE", "DIRECTORY", "VALUE").Filter(keys...).Suffix("=")
 				case 1:
 					switch c.Parts[0] {
 					case "FILE":
-						return carapace.ActionFiles("").NoSpace()
+						return carapace.ActionFiles("").NoSuffix()
 					case "DIRECTORY":
-						return carapace.ActionDirectories().NoSpace()
+						return carapace.ActionDirectories().NoSuffix()
 					case "VALUE":
-						return carapace.ActionValues("one", "two", "three").NoSpace()
+						return carapace.ActionValues("one", "two", "three").NoSuffix()
 					default:
 						return carapace.ActionValues()
 
@@ -132,7 +132,7 @@ func init() {
 				default:
 					return carapace.ActionValues()
 				}
-			})
+			}).Removable(',')
 		}),
 		"multipartsn": carapace.ActionMultiPartsN("=", 2, func(c carapace.Context) carapace.Action {
 			switch len(c.Parts) {
