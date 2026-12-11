@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	shlex "github.com/carapace-sh/carapace-shlex/v2"
 	"github.com/carapace-sh/carapace/pkg/uid"
 	"github.com/spf13/cobra"
 )
@@ -15,16 +16,16 @@ func Snippet(cmd *cobra.Command) string {
 
 // SnippetMulti creates a multi-completer oil completion script.
 func SnippetMulti(names []string, defaultName string, snippetFuncs string) string {
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		quoted[i] = fmt.Sprintf("%q", name)
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, shlex.Quote(name, shlex.Bash))
 	}
 	return fmt.Sprintf(`#!/bin/osh
 %[4]v_%[1]v_completer() {
   local command="${COMP_WORDS[0]}"
   local compline="${COMP_LINE:0:${COMP_POINT}}"
   local IFS=$'\n'
-  mapfile -t COMPREPLY < <(echo "$compline" | sed -e "s/ \$/ ''/" -e 's/"/\"/g' | xargs %[2]v "${command}" _carapace oil)
+  mapfile -t COMPREPLY < <(CARAPACE_COMPLINE="$compline" %[2]v "${command}" _carapace oil)
   [[ "${COMPREPLY[@]}" == "" ]] && COMPREPLY=() # fix for mapfile creating a non-empty array from empty command output
   [[ ${COMPREPLY[0]} == *[/=@:.,$'\001'] ]] && compopt -o nospace
   # shellcheck disable=SC2206
@@ -32,7 +33,7 @@ func SnippetMulti(names []string, defaultName string, snippetFuncs string) strin
 }
 
 complete -F _%[1]v_completer %[3]v
-`, defaultName, uid.Executable(), strings.Join(quoted, " "), snippetFuncs)
+`, defaultName, shlex.Quote(uid.Executable(), shlex.Bash), strings.Join(quoted, " "), snippetFuncs)
 }
 
 // SnippetSingle creates a single-command oil completion script.
@@ -40,16 +41,17 @@ complete -F _%[1]v_completer %[3]v
 // (for multi-completer subcommands). When false, the executable is invoked
 // without an explicit command (standalone mode).
 func SnippetSingle(command string, explicitCommand bool) string {
-	invocation := fmt.Sprintf("%v _carapace oil", uid.Executable())
+
+	invocation := fmt.Sprintf("%v _carapace oil", shlex.Quote(uid.Executable(), shlex.Bash))
 	if explicitCommand {
-		invocation = fmt.Sprintf("%v %v _carapace oil", uid.Executable(), command)
+		invocation = fmt.Sprintf("%v %v _carapace oil", shlex.Quote(uid.Executable(), shlex.Bash), shlex.Quote(command, shlex.Bash))
 	}
 
 	return fmt.Sprintf(`#!/bin/osh
 _%v_completion() {
   local compline="${COMP_LINE:0:${COMP_POINT}}"
   local IFS=$'\n'
-  mapfile -t COMPREPLY < <(echo "$compline" | sed -e "s/ \$/ ''/" -e 's/"/\"/g' | xargs %v)
+  mapfile -t COMPREPLY < <(CARAPACE_COMPLINE="$compline" %v)
   [[ "${COMPREPLY[@]}" == "" ]] && COMPREPLY=() # fix for mapfile creating a non-empty array from empty command output
   [[ ${COMPREPLY[0]} == *[/=@:.,$'\001'] ]] && compopt -o nospace
   # TODO use mapfile
@@ -58,5 +60,5 @@ _%v_completion() {
 }
 
 complete -F _%v_completion %v
-`, command, invocation, command, command)
+`, command, invocation, shlex.Quote(command, shlex.Bash), command)
 }

@@ -8,8 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
-	shlex "github.com/carapace-sh/carapace-shlex"
+	shlex "github.com/carapace-sh/carapace-shlex/v2"
 	"github.com/carapace-sh/carapace/internal/cache"
 	"github.com/carapace-sh/carapace/internal/common"
 	"github.com/carapace-sh/carapace/pkg/cache/key"
@@ -133,7 +134,7 @@ func (a Action) Invoke(c Context) InvokedAction {
 // List wraps the Action in an ActionMultiParts with given divider.
 func (a Action) List(divider string) Action {
 	return ActionMultiParts(divider, func(c Context) Action {
-		return a.Invoke(c).ToA().NoSpace()
+		return a.Invoke(c).ToA().NoSuffix()
 	})
 }
 
@@ -228,13 +229,49 @@ func (a Action) MultiPartsP(delimiter string, pattern string, f func(placeholder
 	})
 }
 
-// NoSpace disables space suffix for given characters (or all if none are given).
-func (a Action) NoSpace(suffixes ...rune) Action {
+// NoSuffix disables the space suffix appended by the shell for values
+// ending in given characters (or all if none are given).
+//
+//	carapace.ActionValues("one,", "two/", "three").NoSuffix(',', '/')
+func (a Action) NoSuffix(suffixes ...rune) Action {
 	return ActionCallback(func(c Context) Action {
 		if len(suffixes) == 0 {
 			a.meta.Nospace.Add('*')
 		}
 		a.meta.Nospace.Add(suffixes...)
+		return a
+	})
+}
+
+// NoSpace disables the space suffix appended by the shell for values
+// ending in given characters (or all if none are given).
+//
+// Deprecated: use [Action.NoSuffix] instead.
+func (a Action) NoSpace(suffixes ...rune) Action {
+	return a.NoSuffix(suffixes...)
+}
+
+// Removable marks the trailing character of matching values as structural,
+// i.e. part of the value's syntax rather than its content (e.g. the `/` of a
+// directory or the `=` of an optarg), so shells with native support may insert
+// and remove it through their own mechanism instead of baking it into the
+// value. Values of shells without support keep the current behavior. Implies
+// NoSuffix for the given characters.
+//
+// Only single structural characters are accepted: there is no wildcard
+// semantics here, as a value's structural suffix is specific to the value
+// itself. The wildcard rune `*` and control characters are ignored.
+//
+//	carapace.ActionValues("user@", "other").Removable('@')
+func (a Action) Removable(suffixes ...rune) Action {
+	return ActionCallback(func(c Context) Action {
+		for _, suffix := range suffixes {
+			if suffix == '*' || unicode.IsControl(suffix) {
+				continue
+			}
+			a.meta.Nospace.Add(suffix)
+			a.meta.Removable.Add(suffix)
+		}
 		return a
 	})
 }
@@ -292,62 +329,81 @@ func (a Action) Shift(n int) Action {
 }
 
 // Split splits `Context.Value` lexicographically and replaces `Context.Args` with the tokens.
-func (a Action) Split() Action {
-	return a.split(false)
+// The optional format is a shlex.Format name ("", "bash", "zsh", ...); omitting it uses the default.
+func (a Action) Split(formats ...shlex.Format) Action {
+	return a.split(false, formats...)
 }
 
 // SplitP is like Split but supports pipelines.
-func (a Action) SplitP() Action {
-	return a.split(true)
+func (a Action) SplitP(formats ...shlex.Format) Action {
+	return a.split(true, formats...)
 }
 
-func (a Action) split(pipelines bool) Action {
+func (a Action) split(pipelines bool, formats ...shlex.Format) Action {
+	if len(formats) > 1 {
+		return ActionMessage("expected at most one format, got %v", len(formats))
+	}
+
+	format := shlex.Default
+	if len(formats) == 1 {
+		format = formats[0]
+	}
+
 	return ActionCallback(func(c Context) Action {
-		tokens, err := shlex.Split(c.Value)
-		if err != nil {
-			return ActionMessage(err.Error())
-		}
+		ctx := shlex.Complete(c.Value, format)
 
 		var context Context
 		if pipelines {
-			tokens = tokens.CurrentPipeline()
-			context = NewContext(tokens.FilterRedirects().Words().Strings()...)
+			context = NewContext(ctx.Words...)
 		} else {
-			context = NewContext(tokens.Words().Strings()...)
+			context = NewContext(ctx.Tokens.Words().Strings()...)
 		}
 
 		originalValue := c.Value
-		prefix := originalValue[:tokens.Words().CurrentToken().Index]
+		runes := []rune(originalValue)
+		prefixOf := func(offset int) string { return string(runes[:offset]) } // Span offsets are rune-based
+		prefix := prefixOf(ctx.Span.Start)
 		c.Args = context.Args
 		c.Parts = []string{}
 		c.Value = context.Value
 
-		if pipelines { // support redirects
-			if len(tokens) > 1 && tokens[len(tokens)-2].WordbreakType.IsRedirect() {
-				LOG.Printf("completing files for redirect arg %#v", tokens.Words().CurrentToken().Value)
-				prefix = originalValue[:tokens.CurrentToken().Index]
-				c.Value = tokens.CurrentToken().Value
-				a = ActionFiles()
-			}
+		if pipelines && ctx.IsRedirect {
+			LOG.Printf("completing files for redirect arg %#v", ctx.CurrentWord)
+			c.Value = ctx.CurrentWord
+			a = ActionFiles()
+		}
+
+		var variable *shlex.Variable
+		if ctx.Variable != nil {
+			variable = ctx.Variable
+			LOG.Printf("completing variable %#v", variable.Name)
+			prefix = prefixOf(variable.Span().Start)
+			c.Value = variable.Name
+			a = ActionCallback(func(c Context) Action {
+				names := make([]string, 0)
+				for _, env := range c.Env {
+					if name := strings.SplitN(env, "=", 2)[0]; strings.HasPrefix(name, variable.Name) {
+						names = append(names, name)
+					}
+				}
+				return ActionValues(names...)
+			})
 		}
 
 		invoked := a.Invoke(c)
 		for index, value := range invoked.action.rawValues {
-			if !invoked.action.meta.Nospace.Matches(value.Value) || strings.Contains(value.Value, " ") { // TODO special characters
-				switch tokens.CurrentToken().State {
-				case shlex.QUOTING_ESCAPING_STATE:
-					invoked.action.rawValues[index].Value = fmt.Sprintf(`"%v"`, strings.ReplaceAll(value.Value, `"`, `\"`))
-				case shlex.QUOTING_STATE:
-					invoked.action.rawValues[index].Value = fmt.Sprintf(`'%v'`, strings.ReplaceAll(value.Value, `'`, `'"'"'`))
-				default:
-					invoked.action.rawValues[index].Value = strings.ReplaceAll(value.Value, ` `, `\ `)
+			if variable != nil {
+				invoked.action.rawValues[index].Value = variable.Insert(value.Value)
+			} else {
+				if !invoked.action.meta.Nospace.Matches(value.Value) || strings.Contains(value.Value, " ") {
+					invoked.action.rawValues[index].Value = ctx.Quote(value.Value)
+				}
+				if !invoked.action.meta.Nospace.Matches(value.Value) {
+					invoked.action.rawValues[index].Value += " "
 				}
 			}
-			if !invoked.action.meta.Nospace.Matches(value.Value) {
-				invoked.action.rawValues[index].Value += " "
-			}
 		}
-		return invoked.Prefix(prefix).ToA().NoSpace()
+		return invoked.Prefix(prefix).ToA().NoSuffix()
 	})
 }
 
@@ -394,6 +450,25 @@ func (a Action) StyleR(s *string) Action {
 func (a Action) Suffix(suffix string) Action {
 	return ActionCallback(func(c Context) Action {
 		return a.Invoke(c).Suffix(suffix).ToA()
+	})
+}
+
+// Quote quotes values as double-quoted string literals.
+//
+//	carapace.ActionValues(`say "hi"`).Quote()
+func (a Action) Quote() Action {
+	return ActionCallback(func(c Context) Action {
+		return a.Invoke(c).Quote().ToA()
+	})
+}
+
+// Escape escapes values so they can be embedded in a double-quoted string
+// literal without adding surrounding quotes.
+//
+//	carapace.ActionValues(`say "hi"`).Escape()
+func (a Action) Escape() Action {
+	return ActionCallback(func(c Context) Action {
+		return a.Invoke(c).Escape().ToA()
 	})
 }
 
@@ -469,7 +544,7 @@ func (a Action) Unique() Action {
 // UniqueList wraps the Action in an ActionMultiParts with given divider.
 func (a Action) UniqueList(divider string) Action {
 	return ActionMultiParts(divider, func(c Context) Action {
-		return a.FilterParts().NoSpace()
+		return a.FilterParts().NoSuffix()
 	})
 }
 
@@ -479,7 +554,7 @@ func (a Action) UniqueListF(divider string, f func(s string) string) Action {
 		for i := range c.Parts {
 			c.Parts[i] = f(c.Parts[i])
 		}
-		return a.Filter(c.Parts...).NoSpace()
+		return a.Filter(c.Parts...).NoSuffix()
 	})
 }
 
