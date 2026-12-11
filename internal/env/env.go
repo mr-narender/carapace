@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 
 const (
 	CARAPACE_COLOR              = "CARAPACE_COLOR"              // enable color
-	CARAPACE_COMPLINE           = "CARAPACE_COMPLINE"           // TODO
+	CARAPACE_COMPLINE           = "CARAPACE_COMPLINE"           // command line (words up to the cursor) passed by the shell
 	CARAPACE_COVERDIR           = "CARAPACE_COVERDIR"           // coverage directory for sandbox tests
 	CARAPACE_DESCRIPTION_LENGTH = "CARAPACE_DESCRIPTION_LENGTH" // maximum description length
 	CARAPACE_EXPERIMENTAL       = "CARAPACE_EXPERIMENTAL"       // enable experimental features
@@ -23,6 +24,7 @@ const (
 	CARAPACE_MERGEFLAGS         = "CARAPACE_MERGEFLAGS"         // merge flags to single tag group
 	CARAPACE_NOSPACE            = "CARAPACE_NOSPACE"            // nospace suffixes
 	CARAPACE_SANDBOX            = "CARAPACE_SANDBOX"            // mock context for sandbox tests
+	CARAPACE_SHELL              = "CARAPACE_SHELL"              // overrides the assumed calling shell for compline patching
 	CARAPACE_TOOLTIP            = "CARAPACE_TOOLTIP"            // enable tooltip style
 	CARAPACE_UNFILTERED         = "CARAPACE_UNFILTERED"         // skip the final filtering step
 	CARAPACE_ZSH_HASH_DIRS      = "CARAPACE_ZSH_HASH_DIRS"      // zsh hash directories
@@ -99,7 +101,8 @@ func CoverDir() string {
 func isGoRun() bool {
 	// go 1.24+: /home/rsteube/.cache/go-build/a7/a7883331b606dc3250005f1abdf4d17dea05c9eccf4ece0df5518311a118d211-d/example
 	// go 1.23-: /tmp/go-build1035720725/b001/exe/example
-	return strings.Contains(os.Args[0], "/go-build")
+	// windows:  C:\Users\<user>\AppData\Local\Temp\go-build...\b001\exe\example.exe
+	return strings.Contains(filepath.ToSlash(os.Args[0]), "/go-build")
 }
 
 func Match() string { // see match.Match
@@ -121,8 +124,20 @@ func Tooltip() bool {
 	return getBool(CARAPACE_TOOLTIP)
 }
 
+// Compline returns the command line passed by the calling shell.
 func Compline() string {
 	return os.Getenv(CARAPACE_COMPLINE)
+}
+
+// LookupCompline returns the command line passed by the calling shell,
+// reporting whether it was set at all (even an empty one).
+func LookupCompline() (string, bool) {
+	return os.LookupEnv(CARAPACE_COMPLINE)
+}
+
+// Shell overrides the assumed calling shell for compline patching.
+func Shell() string {
+	return os.Getenv(CARAPACE_SHELL)
 }
 
 func Unfiltered() bool {

@@ -13,7 +13,7 @@ Reference for [carapace](https://github.com/carapace-sh/carapace)'s zsh completi
 | `internal/shell/zsh/namedDirectory.go` | Named directory (`~name/`) expansion from `hash -d` |
 | `internal/shell/zsh/special.sh` | Test fixture for special-character escaping in `_describe` |
 | `internal/shell/shell.go` | Shared dispatch — flag merging, message integration, nospace propagation |
-| `complete.go` | Entry point — no zsh-specific patching (unlike bash/nushell/cmd-clink) |
+| `complete.go` | Entry point — `compline.Patch()` replaces args with words parsed from `CARAPACE_COMPLINE` |
 
 ## Zsh Completion System Background
 
@@ -94,13 +94,7 @@ function _example_completion {
   local lines
 
   # shellcheck disable=SC2086,SC2154,SC2155
-  lines="$(echo "${compline}''" | CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" xargs example _carapace zsh 2>/dev/null)"
-  if [ $? -eq 1 ]; then
-    lines="$(echo "${compline}'" | CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" xargs example _carapace zsh 2>/dev/null)"
-    if [ $? -eq 1 ]; then
-      lines="$(echo "${compline}\"" | CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" xargs example _carapace zsh 2>/dev/null)"
-    fi
-  fi
+  lines="$(CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" example _carapace zsh 2>/dev/null)"
 
   local zstyle message data
   IFS=$'\001' read -r -d '' zstyle message data <<<"${lines}"
@@ -133,29 +127,21 @@ local compline=${words[@]:0:$CURRENT}
 
 Zsh provides `words` (all command-line words) and `CURRENT` (index of the word being completed). The slice `${words[@]:0:$CURRENT}` extracts all words up to and including the current word. Unlike bash, zsh's tokenization preserves quotes and doesn't split on `:` or `=`.
 
-**2. Open-quote retry logic**
+**2. Invoke the completer with the command line as environment variable**
 
 ```zsh
-lines="$(echo "${compline}''" | CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" xargs example _carapace zsh 2>/dev/null)"
-if [ $? -eq 1 ]; then
-  lines="$(echo "${compline}'" | ... )"
-  if [ $? -eq 1 ]; then
-    lines="$(echo "${compline}\"" | ... )"
-  fi
-fi
+lines="$(CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" example _carapace zsh 2>/dev/null)"
 ```
 
-**Why this is needed**: When the user types `example --flag "partial_wor⇥`, zsh's `words` array includes the opening double quote. But `xargs` (used to split the line into arguments) fails with exit status 1 if there's an unmatched quote. The retry logic progressively tries to close the quote:
+The completer binary is invoked directly without command-line arguments — the raw `compline` (including any open quote like `"partial_wor`) is passed through `CARAPACE_COMPLINE` instead. `complete()` then re-lexes it with the zsh lexer (`compline.Patch()`) and replaces the arguments with the parsed words.
 
-1. `''` — close with empty single-quoted string (handles normal case and open single quote like `'partial`)
-2. `'"` — close with single quote then double quote (handles `'partial` case)
-3. `"` — close with double quote (handles `"partial` case)
+This replaced the previous approach of piping `compline` through `xargs` with a 3-stage retry (`''`, `'`, `"`) that progressively closed open quotes — `xargs` fails with exit status 1 on an unmatched quote and also drops empty words, which broke completion at an empty current word (`example <TAB>` fell back to zsh's default file completion). The lexer handles open quotes natively and keeps the empty current word.
 
 **3. Pass `CARAPACE_COMPLINE` and `CARAPACE_ZSH_HASH_DIRS`**
 
 Two environment variables are set for each invocation:
 
-- **`CARAPACE_COMPLINE`**: The raw `compline` string before xargs processing. This is critical — `action.go` uses `shlex.Split(env.Compline())` to re-lex the original command line and detect the quoting state of the current word. Without this, carapace cannot determine whether the user is inside single quotes, double quotes, or unquoted.
+- **`CARAPACE_COMPLINE`**: The raw `compline` string. This is critical — `complete.go` (`compline.Patch()`) re-lexes it to determine the arguments, and `action.go` detects the quoting state of the current word from it (`shlex.Complete(env.Compline(), shlex.Zsh)`). Without this, carapace cannot determine whether the user is inside single quotes, double quotes, or unquoted.
 - **`CARAPACE_ZSH_HASH_DIRS`**: The output of `hash -d`, which lists zsh named directories (e.g., `code=~/projects/code`). This enables `~nameddir/` path completion.
 
 **4. Parse the three-section output**
@@ -202,22 +188,24 @@ The `data` section uses nested delimiters:
 
 | Delimiter | Character | Purpose |
 |-----------|-----------|---------|
-| `\002` (STX) | Between tag groups | Each block = one tag group |
-| `\003` (ETX) | Within a tag group | Separates tag, displays, values |
+| `\002` (STX) | Between tag groups | Each block = one tag group per structural suffix |
+| `\003` (ETX) | Within a tag group | Separates tag, suffix, displays, values |
 | `\n` | Within displays/values | Separates individual candidates |
 | `\004` (EOT) | Terminator for array parsing | Ensures `read -A` gets all elements |
 
 For each tag group:
-- `tag` — the group name (e.g., "flags", "longhand flags", "shorthand flags")
+- `tag` — the group name (e.g., "flags", "longhand flags", "shorthand flags"); may span several blocks (one per suffix)
+- `suffix` — removable structural suffix of this block (empty for the default group)
 - `displays` — newline-separated `display:description` strings
-- `values` — newline-separated insertion values (with quoting and nospace suffix)
+- `values` — newline-separated insertion values (with quoting and nospace suffix; the structural suffix is stripped and re-inserted by zsh)
 
 **`_describe` flags**:
-- `-t "${tag}"` — sets the tag for this group (shown as group header in completion display)
+- `-t "${tag}"` — sets the tag for this group (shown as group header in completion display); a tag may span multiple blocks (one per structural suffix), and zsh merges compadd groups by name, so the title renders once even though every block passes the name
 - `-Q` — don't quote metacharacters (carapace handles its own quoting)
-- `-S ''` — empty suffix (no trailing space; carapace controls nospace per-candidate via the value's space suffix)
+- `-S ''` — empty suffix for the default group (no trailing space; carapace controls nospace per-candidate via the value's space suffix)
+- `-S "${suffix}" -r ' '` — for blocks with a structural suffix: zsh inserts the suffix (e.g. `/` of a directory or `=` of an optarg) and removes it again when the user continues with a space, matching zsh's native directory/optarg behavior
 
-**`[[ ${#valuesArr[@]} -gt 1 ]]`** — only call `_describe` if there's more than one candidate. With a single candidate, `_describe -Q -S ''` may not insert correctly (zsh treats single matches differently in menu completion).
+**candidate count quirk** — `read -A valuesArr` on a herestring always yields a phantom trailing empty element (the Go payload joins values without a trailing newline, but `<<<` appends one), so `${#valuesArr[@]}` counts one more than the real candidates. zsh discards empty candidates, so this is invisible in listings; every block is passed to `_describe` unconditionally, including single-candidate ones (single suffix groups insert correctly, e.g. `only/` through `-S '/'`).
 
 
 ## Value Formatting: `ActionRawValues()`
@@ -227,13 +215,13 @@ For each tag group:
 ### Output Format
 
 ```
-zstyle_string\001message_string\001tag1\003display1\ndisplay2\n\003value1\nvalue2\n\002tag2\003display3\003value3\002
+zstyle_string\001message_string\001tag1\003suffix\003display1\ndisplay2\n\003value1\nvalue2\n\002tag2\003suffix\003display3\003value3\002
 ```
 
 Three sections delimited by `\001` (SOH):
 1. **zstyle** — color pattern string for `zstyle list-colors`
 2. **message** — text for `_message -r` (empty if none)
-3. **data** — tag groups delimited by `\002` (STX), each containing tag/displays/values delimited by `\003` (ETX)
+3. **data** — tag groups delimited by `\002` (STX), each containing tag/suffix/displays/values delimited by `\003` (ETX)
 
 ### Step 1: Determine Quoting State
 
@@ -357,7 +345,9 @@ For each tag group, two arrays are built:
 - **`displays`** — formatted as `display:description` (colon-separated, with colons escaped via `describeReplacer`). If there's no description, just `display`.
 - **`vals`** — the insertion values with quoting applied and a space suffix added for nospace.
 
-The display and value arrays are then joined into a `\003`-delimited block: `tag\003displays\n...\003vals\n...`.
+The display and value arrays are then joined into a `\003`-delimited block: `tag\003suffix\003displays\n...\003vals\n...`.
+
+Before rendering, values of a tag are partitioned by `groupByRemovableSuffix(values, meta, state)`: in `DEFAULT_STATE`, values whose last character is declared structural through `Meta.Removable` get their own block (grouped by suffix character, sorted for deterministic output) and the suffix is stripped from the value. zsh re-inserts it through `_describe -S <suffix>` and removes it again on space (`-r ' '`), reproducing native directory/optarg behavior. In quoted states no grouping happens (the value gains a closing quote, so a re-inserted structural suffix would land outside it), and values without a declared structural suffix always stay in the empty-suffix block, rendered byte-for-byte as before.
 
 ### Step 4: Nospace Handling
 
@@ -371,9 +361,20 @@ if !meta.Nospace.Matches(val.Value) {
 }
 ```
 
-Zsh is one of three carapace shells with **per-candidate nospace support** (alongside elvish and nushell). The `SuffixMatcher` checks if a value's last character matches a nospace suffix. If it matches (or `*` is in the set), no trailing space is added. Otherwise, a space is appended.
+Zsh is one of three carapace shells with **per-candidate nospace support** (alongside elvish and nushell). The `SuffixMatcher` checks if a value's last character matches a nospace suffix. If it matches (or `*` is in the set), no trailing space is added. Otherwise, a space is appended. Values in a removable-suffix group never get a trailing space either; zsh inserts the suffix itself.
 
 The `FULL_QUOTING_*` states are excluded from space addition because zsh places the space inside the closing quote, which is incorrect. This is a known workaround — when the word is fully quoted, `_describe -S ''` ensures no trailing space, but if nospace matches, the value still doesn't get a space (which is correct).
+
+### Removable Suffix Handling
+
+`Meta.Removable` is never inferred: it is declared explicitly through `Action.Removable(suffixes...)`. The core declares it in `ActionDirectories` and `ActionFiles` (their `/`-terminated values are the flagship case); everything else — `MultiParts`, `MultiPartsP`, `List`, flag group completion — carries nothing until an app opts in. In the unquoted state, values matching a declared suffix are grouped per trailing character into separate `_describe` calls with `-S <suffix> -r ' '`, so typing a space after `src/` removes the slash like zsh's native `_files` does. Shells without an equivalent mechanism ignore the field and keep the internally handled behavior.
+
+Verified behavior of the `-S/-r` delegation (zsh 5.9.2, driven through a headless zsh):
+
+- `-r ' '` removes the inserted suffix when the user types a space, and the typed character is inserted normally (`sub\ dir/` + space → `sub\ dir `, escaping intact).
+- The remover set deliberately omits TAB and `\-`: TAB must keep the suffix so consecutive completion can continue inside a MultiParts value (`src/` + TAB completes the next segment). This is why `-q` cannot be used: per `zshcompwid(1)` it is equivalent to `-r "<suffix> \t\n\-"` and strips the suffix on TAB.
+- Typing the suffix character itself does not double it (zsh removes and re-inserts the same character; observed at PTY level, though the man page documents the same-character rule only for `-q`).
+- Quoted states emit no `-S` groups, so `-r` never applies to quoted completions; the suffix stays baked into the value there and space behavior is unchanged from before.
 
 
 ### Step 5: Tilde and Named Directory Handling
@@ -536,13 +537,11 @@ default:
 ```
 
 For zsh, messages are **not** injected as synthetic completion values (unlike fish/bash). Instead, they're passed through the `message` section of the output and displayed via `_message -r` in the snippet. 
-## No Zsh-Side Patching
+## Zsh Patching
 
-Unlike bash and nushell, **zsh has no `Patch()` function**. The `complete.go` dispatch has no `case "zsh"` branch — zsh arguments are passed directly to `traverse()` unmodified.
+`compline.Patch()` replaces the arguments with words re-lexed from `CARAPACE_COMPLINE` using the zsh lexer. Unlike `bash.Patch()`/`cmd_clink.Patch()` it does not strip redirects — zsh's `words` array is properly tokenized (no COMP_WORDBREAKS-style splitting), so patching only serves to recover the raw command line that the snippet passes through the environment instead of as arguments.
 
-This is because zsh does not suffer from the problems that require patching in other shells.
-
-Zsh's `words` array is properly tokenized — no COMP_WORDBREAKS-style word splitting, no redirect leaking. The open-quote problem is still present but is handled entirely in the snippet (the 3-stage xargs retry), not in Go-side patching.
+Older snippets (or shells not passing `CARAPACE_COMPLINE`) keep the arguments as-is — the patch is a no-op when the variable is unset or empty.
 
 ## Implicit Flag Merging
 
@@ -566,9 +565,9 @@ Other shells only merge when `CARAPACE_MERGEFLAGS=1` is explicitly set.
 User presses TAB
   → Zsh invokes _cmd_completion()
   → Snippet builds compline=${words[@]:0:$CURRENT}
-  → Snippet calls: echo "${compline}''" | CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" xargs cmd _carapace zsh
-  → carapace _carapace subcommand receives args
-  → complete() in complete.go — no zsh-specific patching
+  → Snippet calls: CARAPACE_COMPLINE="${compline}" CARAPACE_ZSH_HASH_DIRS="$(hash -d)" cmd _carapace zsh
+  → carapace _carapace subcommand receives only the shell name as argument
+  → complete() in complete.go — compline.Patch(args, "zsh") re-lexes CARAPACE_COMPLINE into args
   → traverse(cmd, args[2:]) → resolve action + context
   → action.Invoke(context) → InvokedAction
   → InvokedAction.value("zsh", currentWord)
@@ -668,14 +667,9 @@ Zsh has the open-quote problem. When the user is inside an unclosed quote:
 example --flag "partial_wor⇥
 ```
 
-The snippet's 3-stage retry handles this by progressively closing the quote before passing to `xargs`.
+The command line is passed through `CARAPACE_COMPLINE` and the zsh lexer handles the open quote lexically — no closing needed. The raw current word (including the opening quote) is available as `RawCurrentWord` for quoting-state detection in `action.go`.
 
-**Limitation**: The retry logic is a heuristic. It covers:
-1. No open quote (append `''`)
-2. Open single quote (append `'"`)
-3. Open double quote (append `"`)
-
-It may fail for nested quotes or escaped quotes within quotes.
+**Limitation**: The lexer covers single and double quotes (including nested and escaped ones). Empty words after a trailing space are preserved (unlike the previous `xargs` approach, which dropped them).
 
 ### 5. Named Directory Expansion
 

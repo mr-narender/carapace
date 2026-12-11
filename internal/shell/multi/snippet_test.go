@@ -58,10 +58,10 @@ func TestSnippetFish(t *testing.T) {
 		t.Error("missing argv reference")
 	}
 	// Verify each name gets its own -c registration (not all using defaultName)
-	if !strings.Contains(s, `complete -c "sub2"`) {
+	if !strings.Contains(s, `complete -c sub2`) {
 		t.Error("sub2 should have its own -c registration")
 	}
-	if !strings.Contains(s, `complete -c "carapace-test"`) {
+	if !strings.Contains(s, `complete -c carapace-test`) {
 		t.Error("carapace-test should have its own -c registration")
 	}
 }
@@ -106,7 +106,7 @@ func TestSnippetPowershell(t *testing.T) {
 	if !strings.Contains(s, `$_sub1_completer`) {
 		t.Error("missing completer variable")
 	}
-	if !strings.Contains(s, `($elems[0] -replace ('\.exe$', ''))`) {
+	if !strings.Contains(s, `($commandAst.GetCommandName() -replace ('\.exe$', ''))`) {
 		t.Error("missing exe replacement")
 	}
 }
@@ -145,10 +145,10 @@ func TestSnippetTcsh(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
-	if !strings.Contains(s, "complete \"carapace-test\"") {
+	if !strings.Contains(s, "complete carapace-test") {
 		t.Error("missing carapace-test registration")
 	}
-	if !strings.Contains(s, "complete \"sub1\"") {
+	if !strings.Contains(s, "complete sub1") {
 		t.Error("missing sub1 registration")
 	}
 }
@@ -171,10 +171,6 @@ func TestSnippetUnsupported(t *testing.T) {
 	_, err := Snippet("cmd-clink", []string{"test"}, "test", nil)
 	if err == nil {
 		t.Error("expected error for cmd-clink")
-	}
-	_, err = Snippet("ion", []string{"test"}, "test", nil)
-	if err == nil {
-		t.Error("expected error for ion")
 	}
 	_, err = Snippet("unknown", []string{"test"}, "test", nil)
 	if err == nil {

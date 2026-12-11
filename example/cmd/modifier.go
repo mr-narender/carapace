@@ -28,6 +28,7 @@ func init() {
 	modifierCmd.Flags().String("cache-key", "", "Cache()")
 	modifierCmd.Flags().String("chdir", "", "Chdir()")
 	modifierCmd.Flags().String("chdirf", "", "ChdirF()")
+	modifierCmd.Flags().String("escape", "", "Escape()")
 	modifierCmd.Flags().String("filter", "", "Filter()")
 	modifierCmd.Flags().String("filterargs", "", "FilterArgs()")
 	modifierCmd.Flags().String("filterparts", "", "FilterParts()")
@@ -35,9 +36,11 @@ func init() {
 	modifierCmd.Flags().String("list", "", "List()")
 	modifierCmd.Flags().String("multiparts", "", "MultiParts()")
 	modifierCmd.Flags().String("multipartsp", "", "MultiPartsP()")
-	modifierCmd.Flags().String("nospace", "", "NoSpace()")
+	modifierCmd.Flags().String("nosuffix", "", "NoSuffix()")
 	modifierCmd.Flags().String("noprefix", "", "NoPrefix()")
 	modifierCmd.Flags().String("prefix", "", "Prefix()")
+	modifierCmd.Flags().String("quote", "", "Quote()")
+	modifierCmd.Flags().String("removable", "", "Removable()")
 	modifierCmd.Flags().String("retain", "", "Retain()")
 	modifierCmd.Flags().String("shift", "", "Shift()")
 	modifierCmd.Flags().String("split", "", "Split()")
@@ -125,11 +128,16 @@ func init() {
 			}
 			return carapace.ActionFiles().Invoke(c).Prefix("file://").ToA()
 		}),
-		"nospace": carapace.ActionValues(
+		"nosuffix": carapace.ActionValues(
 			"one,",
 			"two/",
 			"three",
-		).NoSpace(',', '/'),
+		).NoSuffix(',', '/'),
+		"removable": carapace.ActionValuesDescribed(
+			"user@", "the trailing `@` is removable",
+			"admin@", "the trailing `@` is removable",
+			"localhost", "no structural suffix",
+		).Removable('@'),
 		"noprefix": carapace.ActionValues(
 			"--",
 			"---",
@@ -171,6 +179,14 @@ func init() {
 			}
 		}),
 		"prefix": carapace.ActionFiles().Prefix("file://"),
+		"escape": carapace.ActionValues(
+			`1 "one"`,
+			`2 "two"`,
+		).Escape(),
+		"quote": carapace.ActionValues(
+			`1 "one"`,
+			`2 "two"`,
+		).Quote(),
 		"retain": carapace.ActionValuesDescribed(
 			"1", "one",
 			"2", "two",
