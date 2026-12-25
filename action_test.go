@@ -4,10 +4,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/carapace-sh/carapace/internal/common"
+	"github.com/carapace-sh/carapace/internal/env"
 	"github.com/carapace-sh/carapace/pkg/assert"
 	"github.com/carapace-sh/carapace/pkg/style"
 	"github.com/carapace-sh/carapace/pkg/uid"
@@ -65,7 +70,7 @@ func TestSkipCache(t *testing.T) {
 	}
 }
 
-func TestNoSpace(t *testing.T) {
+func TestNoSuffix(t *testing.T) {
 	a := ActionCallback(func(c Context) Action {
 		return ActionValues().Invoke(c).Merge(
 			ActionMultiParts("", func(c Context) Action {
@@ -112,6 +117,39 @@ func TestPrefixAutoNoPrefix(t *testing.T) {
 	}
 }
 
+func TestRemovableWildcardIgnored(t *testing.T) {
+	a := ActionValues("foo").Removable('*')
+	if a.Invoke(Context{}).action.meta.Nospace.Matches("foo") {
+		t.Fatal("Removable('*') should not imply Nospace")
+	}
+	if a.Invoke(Context{}).action.meta.Removable.Matches("foo") {
+		t.Fatal("Removable('*') should not declare a structural suffix")
+	}
+}
+
+func TestRemovableControlIgnored(t *testing.T) {
+	a := ActionValues("foo\n").Removable('\n')
+	if a.Invoke(Context{}).action.meta.Nospace.Matches("foo\n") {
+		t.Fatal("Removable('\\n') should not imply Nospace")
+	}
+	if a.Invoke(Context{}).action.meta.Removable.Matches("foo\n") {
+		t.Fatal("Removable('\\n') should not declare a structural suffix")
+	}
+}
+
+func TestRemovableImpliesNospace(t *testing.T) {
+	a := ActionValues("user@", "other").Removable('@')
+	if !a.Invoke(Context{}).action.meta.Nospace.Matches("user@") {
+		t.Fatal("Removable('@') should imply Nospace for '@'")
+	}
+	if a.Invoke(Context{}).action.meta.Nospace.Matches("other") {
+		t.Fatal("Removable('@') should not imply Nospace for other values")
+	}
+	if !a.Invoke(Context{}).action.meta.Removable.Matches("user@") {
+		t.Fatal("Removable('@') should declare '@' as structural")
+	}
+}
+
 func TestActionDirectories(t *testing.T) {
 	assert.Equal(t,
 		ActionStyledValues(
@@ -123,7 +161,7 @@ func TestActionDirectories(t *testing.T) {
 			"pkg/", style.Of(style.Blue, style.Bold),
 			"skills/", style.Of(style.Blue, style.Bold),
 			"third_party/", style.Of(style.Blue, style.Bold),
-		).NoSpace('/').Tag("directories").Invoke(Context{}).UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("directories").Invoke(Context{}).UidF(uid.Map(
 			"example/", "file://"+wd("")+"/example/",
 			"example-nonposix/", "file://"+wd("")+"/example-nonposix/",
 			"example-multi/", "file://"+wd("")+"/example-multi/",
@@ -148,7 +186,7 @@ func TestActionDirectories(t *testing.T) {
 			"pkg/", style.Of(style.Blue, style.Bold),
 			"skills/", style.Of(style.Blue, style.Bold),
 			"third_party/", style.Of(style.Blue, style.Bold),
-		).NoSpace('/').Tag("directories").Invoke(Context{}).Prefix("./").UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("directories").Invoke(Context{}).Prefix("./").UidF(uid.Map(
 			"./example/", "file://"+wd("")+"/example/",
 			"./example-nonposix/", "file://"+wd("")+"/example-nonposix/",
 			"./example-multi/", "file://"+wd("")+"/example-multi/",
@@ -167,7 +205,7 @@ func TestActionDirectories(t *testing.T) {
 	assert.Equal(t,
 		ActionStyledValues(
 			"cmd/", style.Of(style.Blue, style.Bold),
-		).NoSpace('/').Tag("directories").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("directories").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
 			"example/cmd/", "file://"+wd("")+"/example/cmd/",
 		)).QueryS(fmt.Sprintf("file://directories?C_DIR=%v&C_VALUE=%v",
 			url.QueryEscape(wd("")+"/"),
@@ -179,7 +217,7 @@ func TestActionDirectories(t *testing.T) {
 	assert.Equal(t,
 		ActionStyledValues(
 			"cmd/", style.Of(style.Blue, style.Bold),
-		).NoSpace('/').Tag("directories").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("directories").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
 			"example/cmd/", "file://"+wd("")+"/example/cmd/",
 		)).QueryS(fmt.Sprintf("file://directories?C_DIR=%v&C_VALUE=%v",
 			url.QueryEscape(wd("")+"/"),
@@ -202,7 +240,7 @@ func TestActionFiles(t *testing.T) {
 			"pkg/", style.Of(style.Blue, style.Bold),
 			"skills/", style.Of(style.Blue, style.Bold),
 			"third_party/", style.Of(style.Blue, style.Bold),
-		).NoSpace('/').Tag("files").Invoke(Context{}).UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("files").Invoke(Context{}).UidF(uid.Map(
 			"AGENTS.md", "file://"+wd("")+"/AGENTS.md",
 			"README.md", "file://"+wd("")+"/README.md",
 			"example/", "file://"+wd("")+"/example/",
@@ -225,7 +263,7 @@ func TestActionFiles(t *testing.T) {
 			"cmd/", style.Of(style.Blue, style.Bold),
 			"main.go", style.Default,
 			"main_test.go", style.Default,
-		).NoSpace('/').Tag("files").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("files").Invoke(Context{}).Prefix("example/").UidF(uid.Map(
 			"example/README.md", "file://"+wd("example")+"/README.md",
 			"example/cmd/", "file://"+wd("example")+"/cmd/",
 			"example/main.go", "file://"+wd("example")+"/main.go",
@@ -238,11 +276,59 @@ func TestActionFiles(t *testing.T) {
 	)
 }
 
+func TestActionFilesHidden(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".config", "visible"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"visible.md", ".hidden file.md", ".hidden.txt", ".config/.nested"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		setting string
+		prefix  string
+		action  Action
+		want    []string
+	}{
+		{"", "", ActionFiles(), []string{"visible.md", "visible/"}},
+		{"unknown", ".", ActionFiles(), []string{".config/", ".hidden file.md", ".hidden.txt"}}, // unknown keywords are ignored
+		{"hidden", "", ActionDirectories(), []string{"visible/"}},
+		{"hidden,carapace", "", ActionDirectories(), []string{"visible/"}},
+		{"dotfiles", "", ActionFiles(".md"), []string{".config/", ".hidden file.md", "visible.md", "visible/"}},
+		{"dotfiles", "", ActionDirectories(), []string{".config/", "visible/"}},
+		{"false", ".config/", ActionFiles(), nil},
+		{"dotfiles", ".config/", ActionFiles(), []string{".config/.nested"}},
+		{"hidden,dotfiles", "", ActionFiles(), []string{".config/", ".hidden file.md", ".hidden.txt", "visible.md", "visible/"}},
+	} {
+		t.Setenv(env.CARAPACE_HIDDEN, tc.setting)
+		var got []string
+		for _, v := range tc.action.Invoke(Context{Dir: dir, Value: tc.prefix}).action.rawValues {
+			got = append(got, v.Value)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("CARAPACE_HIDDEN=%q prefix=%q: got %q, want %q", tc.setting, tc.prefix, got, tc.want)
+		}
+	}
+}
+
 func TestActionFilesChdir(t *testing.T) {
 	oldWd, _ := os.Getwd()
 
+	var expectedErrorMsg string
+	if runtime.GOOS == "windows" {
+		expectedErrorMsg = fmt.Sprintf("CreateFile %v: The system cannot find the file specified.", wd("nonexistent"))
+	} else {
+		expectedErrorMsg = fmt.Sprintf("stat %v: no such file or directory", wd("nonexistent"))
+	}
+
 	assert.Equal(t,
-		ActionMessage(fmt.Sprintf("stat %v: no such file or directory", wd("nonexistent"))).Invoke(Context{}),
+		ActionMessage(expectedErrorMsg).Invoke(Context{}),
 		ActionFiles(".md").Chdir("nonexistent").Invoke(Context{}),
 	)
 
@@ -255,7 +341,7 @@ func TestActionFilesChdir(t *testing.T) {
 		ActionStyledValues(
 			"action.go", style.Default,
 			"snippet.go", style.Default,
-		).NoSpace('/').Tag("files").Invoke(Context{}).Prefix("elvish/").UidF(uid.Map(
+		).NoSuffix('/').Removable('/').Tag("files").Invoke(Context{}).Prefix("elvish/").UidF(uid.Map(
 			"elvish/action.go", "file://"+wd("internal/shell")+"/elvish/action.go",
 			"elvish/snippet.go", "file://"+wd("internal/shell")+"/elvish/snippet.go",
 		)).QueryS(fmt.Sprintf("file://files?C_DIR=%v&C_VALUE=%v",
@@ -300,6 +386,117 @@ func TestActionExecCommand(t *testing.T) {
 
 	assert.Equal(t,
 		ActionValues("module github.com/carapace-sh/carapace\n").Invoke(Context{}),
-		ActionExecCommand("head", "-n1", "go.mod")(func(output []byte) Action { return ActionValues(string(output)) }).Invoke(Context{}),
+		ActionExecCommand("head", "-n1", "go.mod")(func(output []byte) Action {
+			return ActionValues(strings.ReplaceAll(string(output), "\r\n", "\n"))
+		}).Invoke(Context{}),
 	)
+}
+
+func TestActionSplitMultibytePrefix(t *testing.T) {
+	// Span offsets are rune-based; the completion prefix must slice the
+	// line by runes, not bytes (café is 4 runes, 5 bytes).
+	a := ActionValues().Split("bash")
+	invoked := a.Invoke(Context{
+		Value: `echo café | grep $HO`,
+		Env:   []string{"HOME=/tmp"},
+	})
+	if len(invoked.action.rawValues) != 1 || invoked.action.rawValues[0].Value != "echo café | grep $HOME" {
+		t.Errorf("rawValues = %v, want [echo café | grep $HOME]", invoked.action.rawValues)
+	}
+}
+
+func TestActionFilesHomedir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("homedir expansion is not supported on windows")
+	}
+
+	var username, userHome string
+	passwd, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Skipf("user database not readable: %v", err)
+	}
+	for line := range strings.SplitSeq(string(passwd), "\n") {
+		fields := strings.Split(line, ":")
+		if len(fields) != 7 {
+			continue
+		}
+		home := filepath.ToSlash(strings.TrimSuffix(fields[5], "/"))
+		if home == "" || home == "/" {
+			continue // system entries (e.g. nobody/daemon) aren't useful for homedir completion
+		}
+		if entries, err := os.ReadDir(home); err != nil || len(entries) == 0 {
+			continue
+		}
+		username, userHome = fields[0], home
+		break
+	}
+	if username == "" {
+		t.Skip("no user with readable home directory found")
+	}
+	usernamePrefix := "~" + username + "/"
+
+	entries, err := os.ReadDir(userHome)
+	if err != nil {
+		t.Skipf("home directory not readable: %v", err)
+	}
+	vals := make([]string, 0, len(entries)*2)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue // hidden files are not completed
+		}
+		info, infoErr := e.Info()
+		if infoErr != nil {
+			t.Skipf("home directory entry unreadable: %v", infoErr)
+		}
+		if info.IsDir() {
+			vals = append(vals, usernamePrefix+e.Name()+"/")
+		} else {
+			vals = append(vals, usernamePrefix+e.Name())
+		}
+	}
+
+	// path completion within `~user/`: every visible entry is provided as
+	// `~user/<name>` (with trailing slash for directories)
+	invoked := ActionFiles().Invoke(Context{Value: usernamePrefix})
+	if len(invoked.action.rawValues) == 0 {
+		t.Fatalf("%v completion returned no candidates", usernamePrefix)
+	}
+	for _, actual := range invoked.action.rawValues {
+		if !strings.HasPrefix(actual.Value, usernamePrefix) {
+			t.Errorf("candidate = %v, want prefix %v", actual.Value, usernamePrefix)
+		}
+	}
+	for _, e := range vals {
+		if !slices.ContainsFunc(invoked.action.rawValues, func(r common.RawValue) bool {
+			return r.Value == e || r.Value == e+"/"
+		}) {
+			provided := make([]string, 0, len(invoked.action.rawValues))
+			for _, r := range invoked.action.rawValues {
+				provided = append(provided, r.Value)
+			}
+			t.Errorf("%v completion missing %v\nprovided: %v", usernamePrefix, e, strings.Join(provided, " "))
+		}
+	}
+
+	// usernames: candidates are shaped `~name/`
+	users := ActionFiles().Invoke(Context{Value: "~"}).action.rawValues
+	if len(users) == 0 {
+		t.Fatal("no usernames provided")
+	}
+	for _, v := range users {
+		if !strings.HasPrefix(v.Value, "~") || !strings.HasSuffix(v.Value, "/") {
+			t.Errorf("username candidate = %v, want ~/name/", v.Value)
+		}
+	}
+
+	// full username without slash yet should still provide `~user/`
+	completed := ActionFiles().Invoke(Context{Value: "~" + username})
+	if len(completed.action.rawValues) == 0 {
+		t.Errorf("~%v completion = %v, want at least [%v/]", username, completed.action.rawValues, usernamePrefix)
+	}
+	for _, v := range completed.action.rawValues {
+		if !strings.HasPrefix(v.Value, "~"+username) {
+			t.Errorf("~%v completion candidate = %v, want prefix ~%v", username, v.Value, username)
+		}
+	}
 }

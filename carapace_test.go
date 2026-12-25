@@ -3,15 +3,18 @@ package carapace
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/carapace-sh/carapace/internal/env"
 	"github.com/carapace-sh/carapace/pkg/assert"
 	"github.com/carapace-sh/carapace/pkg/uid"
 	"github.com/spf13/cobra"
 )
 
 func TestMain(m *testing.M) {
+	os.Unsetenv("CARAPACE_HIDDEN")
 	os.Unsetenv("LS_COLORS")
 	os.Exit(m.Run())
 }
@@ -56,6 +59,12 @@ func execCompletion(args ...string) (context Context) {
 	return
 }
 
+// osGetwd returns the working directory as reported by NewContext (unmodified)
+func osGetwd() string {
+	wd, _ := os.Getwd()
+	return wd
+}
+
 func testContext(t *testing.T, expected Context, args ...string) {
 	t.Run(strings.Join(args, " "), func(t *testing.T) {
 		null, _ := os.Open(os.DevNull)
@@ -83,7 +92,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"")
 
@@ -92,7 +101,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{"pos1"},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"pos1", "")
 
@@ -101,7 +110,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{"pos1", "pos2"},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"pos1", "pos2", "po")
 
@@ -110,7 +119,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"--multiparts", "")
 
@@ -119,7 +128,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"--multiparts", "fir")
 
@@ -128,7 +137,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{"pos1"},
 		Parts: []string{"first"},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"pos1", "--multiparts", "first,seco")
 
@@ -137,7 +146,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"pos")
 
@@ -146,7 +155,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{},
 		Parts: []string{"first"},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"first:sec")
 
@@ -155,7 +164,7 @@ func TestContext(t *testing.T) {
 		Args:  []string{"first:second"},
 		Parts: []string{},
 		Env:   []string{},
-		Dir:   wd(""),
+		Dir:   osGetwd(),
 	},
 		"first:second", "thi")
 }
@@ -186,37 +195,147 @@ func TestIsCallback(t *testing.T) {
 }
 
 func TestSnippet(t *testing.T) {
+	// snippets need a completer name; an unnamed command yields none
 	cmd := &cobra.Command{}
-	if s, _ := Gen(cmd).Snippet("bash"); !strings.Contains(s, "#!/bin/bash") {
-		t.Error("bash failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("elvish"); !strings.Contains(s, "edit:completion") {
-		t.Error("elvish failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("fish"); !strings.Contains(s, "commandline") {
-		t.Error("fish failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("oil"); !strings.Contains(s, "#!/bin/osh") {
-		t.Error("oil failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("powershell"); !strings.Contains(s, "System.Management.Automation") {
-		t.Error("powershell failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("xonsh"); !strings.Contains(s, "@contextual_command_completer") {
-		t.Error("xonsh failed")
-	}
-
-	if s, _ := Gen(cmd).Snippet("zsh"); !strings.Contains(s, "compdef") {
-		t.Error("zsh")
+	for _, shell := range []string{"bash", "elvish", "fish", "oil", "powershell", "xonsh", "zsh"} {
+		if s, err := Gen(cmd).Snippet(shell); s != "" || err != nil {
+			t.Errorf("expected empty snippet for unnamed command (%v)", shell)
+		}
 	}
 
 	if _, err := Gen(cmd).Snippet("unknown"); err == nil {
-		t.Error("zsh")
+		t.Error("unknown shell should fail")
+	}
+}
+
+func TestAssumeShell(t *testing.T) {
+	cmd := &cobra.Command{Use: "root"}
+
+	t.Setenv(env.CARAPACE_SHELL, "")
+	if _, err := complete(cmd, []string{"bash", "root", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if shell := env.Shell(); shell != "bash" {
+		t.Errorf("expected assumed shell 'bash', got %q", shell)
+	}
+
+	t.Setenv(env.CARAPACE_SHELL, "")
+	if _, err := complete(cmd, []string{"export", "root", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if shell := env.Shell(); shell != "" {
+		t.Errorf("expected no assumed shell for the export format, got %q", shell)
+	}
+
+	t.Setenv(env.CARAPACE_SHELL, "zsh")
+	if _, err := complete(cmd, []string{"bash", "root", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if shell := env.Shell(); shell != "zsh" {
+		t.Errorf("expected explicit shell 'zsh' to override the assumption, got %q", shell)
+	}
+}
+
+func TestAssumeShellExportNotPatched(t *testing.T) {
+	// an `export` invocation (ActionExecute or a bridge) inherits both the assumed
+	// shell and the compline of the calling shell: its already-lexed arguments must
+	// not be replaced with the words of that compline
+	cmd := &cobra.Command{
+		Use: "embedded",
+		Run: func(cmd *cobra.Command, args []string) {},
+	}
+	Gen(cmd).PositionalCompletion(
+		ActionValues("embeddedPositional1"),
+		ActionValues("embeddedP2 with space"),
+	)
+
+	t.Setenv(env.CARAPACE_SHELL, "bash")
+	t.Setenv("CARAPACE_COMPLINE", `example action embeddedP1 "embeddedP2 with `)
+
+	invocation := []string{"export", "embedded", "embeddedP1", "embeddedP2 with "}
+	expected, err := complete(cmd, invocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(expected, "embeddedP2 with space") {
+		t.Errorf("expected embedded completion, got %q", expected)
+	}
+}
+
+func TestAssumeShellComplinePatched(t *testing.T) {
+	// a shell-format invocation with `CARAPACE_COMPLINE` set: the compline
+	// replaces the arguments, and the assumed shell selects its lexer
+	cmd := &cobra.Command{
+		Use: "example",
+		Run: func(cmd *cobra.Command, args []string) {},
+	}
+	Gen(cmd).PositionalCompletion(
+		ActionValues("first"),
+		ActionValues("embeddedP2 with space"),
+	)
+
+	t.Setenv(env.CARAPACE_SHELL, "")
+	t.Setenv("CARAPACE_COMPLINE", `example first "embeddedP2 with `)
+
+	// the arguments are placeholders: patching replaces them with the compline's words
+	s, err := complete(cmd, []string{"zsh", "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s, "embeddedP2 with space") {
+		t.Errorf("expected completion from the patched compline, got %q", s)
+	}
+}
+
+func TestCompleteBashCompLine(t *testing.T) {
+	// bash passes the command line through `COMP_LINE`/`COMP_POINT` instead of
+	// arguments: patching replaces them with the lexed words
+	cmd := &cobra.Command{
+		Use: "example",
+		Run: func(cmd *cobra.Command, args []string) {},
+	}
+	Gen(cmd).PositionalCompletion(
+		ActionValues("first"),
+		ActionValues("embeddedP2 with space"),
+	)
+
+	compline := `example first "embeddedP2 with `
+	t.Setenv("COMP_LINE", compline)
+	t.Setenv("COMP_POINT", strconv.Itoa(len(compline)))
+
+	s, err := complete(cmd, []string{"bash", "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s, "embeddedP2 with space") {
+		t.Errorf("expected completion from the patched command line, got %q", s)
+	}
+}
+
+func TestCompleteBashCompLineExportNotPatched(t *testing.T) {
+	// an `export` invocation (ActionExecute or a bridge) inherits COMP_LINE
+	// of the calling bash completion: its already-lexed arguments must not
+	// be replaced with the words of that command line
+	cmd := &cobra.Command{
+		Use: "embedded",
+		Run: func(cmd *cobra.Command, args []string) {},
+	}
+	Gen(cmd).PositionalCompletion(
+		ActionValues("embeddedPositional1"),
+		ActionValues("embeddedP2 with space"),
+	)
+
+	compline := `example action embeddedP1 "embeddedP2 with `
+	t.Setenv("COMP_LINE", compline)
+	t.Setenv("COMP_POINT", strconv.Itoa(len(compline)))
+
+	invocation := []string{"export", "embedded", "embeddedP1", "embeddedP2 with "}
+	s, err := complete(cmd, invocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s, "embeddedP2 with space") {
+		t.Errorf("expected embedded completion, got %q", s)
 	}
 }
 
