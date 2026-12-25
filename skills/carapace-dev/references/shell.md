@@ -60,7 +60,7 @@ Each shell package has a `Snippet(cmd *cobra.Command) string` function that gene
 | **Flag merging** | Explicit only (`CARAPACE_MERGEFLAGS`) | Explicit only | Explicit only | **Implicit** (always merges) | Explicit only | Explicit only | Explicit only | Explicit only | Explicit only |
 | **Named directories** | Not supported | Not supported | Not supported | Supported via `hash -d` | Not supported | Not supported | Not supported | Not supported | Not supported |
 | **Homedir expansion (`~user`)** | Values keep `~user/` prefix (leading `~` unescaped) | Same as bash | Raw prefix pass-through | Values keep `~user/` prefix, `~` unescaped in `quoteValue` | Raw prefix pass-through (builtin truncates trailing separator at insertion) | Raw prefix pass-through | Leading `~` kept outside quotes | Raw prefix pass-through | Not supported (no `~user` expansion, pwsh expands only `~/`) |
-| **Extra env vars** | `COMP_LINE`, `COMP_POINT`, `COMP_TYPE`, `COMP_WORDBREAKS`, `CARAPACE_COMPLINE` | Same as bash | `COMP_LINE`, `COMP_POINT`, `CARAPACE_COMPLINE` | `CARAPACE_COMPLINE`, `CARAPACE_ZSH_HASH_DIRS` | `CARAPACE_COMPLINE` | None | None | `CARAPACE_COMPLINE` | `CARAPACE_COMPLINE` |
+| **Extra env vars** | `COMP_LINE`, `COMP_POINT`, `COMP_TYPE`, `COMP_WORDBREAKS`, `CARAPACE_COMPLINE` | Same as bash | `COMP_LINE`, `COMP_POINT`, `CARAPACE_COMPLINE` | `CARAPACE_COMPLINE`, `CARAPACE_STATE_DIR` | `CARAPACE_COMPLINE` | None | None | `CARAPACE_COMPLINE` | `CARAPACE_COMPLINE` |
 
 ### Secondary Shells
 
@@ -149,8 +149,8 @@ All patch functions are no-ops when the command line variable is unset, so snipp
 | Fish | None (tab-separated, no quoting in output) | None |
 | Elvish | None (JSON output, elvish handles quoting on insertion) | None |
 | Nushell | Double-quote metacharacters; tilde kept outside quotes | Low |
-| Xonsh | Python single-quoted `'value'` or raw strings `r'value'` | Low |
-| PowerShell | Single-quote wrapping for special chars | Low |
+| Xonsh | carapace-shlex `Quote()` (Python escapes, `\` → `\\`, `'` → `\'`) + conservative extra wrap | Low |
+| PowerShell | carapace-shlex `Quote()` (typographic-quote aware) + conservative extra wrap | Low |
 | Oil | None (raw values) | None |
 | Tcsh | Backslash-escape via `quoter` replacer | Medium |
 
