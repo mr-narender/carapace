@@ -110,8 +110,11 @@ All return `Action` (chainable). Most wrap in `ActionCallback` for lazy evaluati
 |--------|-----------|---------|
 | `Prefix` | `(prefix string)` | Add prefix to inserted values (not display) |
 | `Suffix` | `(suffix string)` | Add suffix to inserted values (not display) |
-| `NoSpace` | `(suffixes ...rune)` | Disable trailing space for chars (`'*'` = all) |
+| `Quote` | `()` | Quote values as double-quoted string literals (not display) |
+| `Escape` | `()` | Escape values for embedding in a double-quoted string literal (not display) |
+| `NoSuffix` | `(suffixes ...rune)` | Disable trailing space for chars (`'*'` = all); `NoSpace` is a deprecated alias |
 | `NoPrefix` | `(prefixes ...rune)` | Disable common prefix insertion for given prefixes (`'*'` = all) |
+| `Removable` | `(suffixes ...rune)` | Mark trailing char as structural (implies NoSuffix); shells with native support insert and remove it via their own mechanism (zsh `-S/-r`); single structural characters only, `*` and control characters are ignored |
 
 ### Multi-Part & Splitting
 
@@ -191,6 +194,8 @@ Operate on already-materialized values:
 | `Prefix(prefix)` | Add prefix to inserted values |
 | `Retain(values...)` | Keep only given values |
 | `Suffix(suffix)` | Add suffix to inserted values |
+| `Quote()` | Quote values as double-quoted string literals |
+| `Escape()` | Escape values for embedding in a double-quoted string literal |
 | `UidF(f)` | Set UID per value (experimental) |
 | `ToA()` | Cast back to `Action` |
 | `ToMultiPartsA(dividers...)` | Convert values to multipart action |
@@ -248,10 +253,27 @@ type Meta struct {
     Messages Messages       // error/warning messages
     NoPrefix PrefixMatcher  // prefixes where common prefix insertion is disabled
     Nospace  SuffixMatcher  // suffixes where no space is appended
+    Removable LiteralSuffixMatcher // structural suffixes; shells may remove them via their native mechanism
     Usage    string         // contextual usage hint
     Queries  Queries        // deferred shell queries
 }
 ```
+
+`Removable` is never inferred by the core. It is declared explicitly through
+`Action.Removable(suffixes...)`; the core itself declares it only in
+`ActionDirectories` and `ActionFiles`. Shells without native support ignore it
+and keep the internally handled suffix behavior.
+
+Unlike `Nospace`/`NoPrefix`, `Removable` has no wildcard semantics: it accepts
+single structural characters only (`LiteralSuffixMatcher` type, `*` is literal there and
+dropped by the modifier along with control characters), since a value's
+structural suffix is specific to the value itself. Multi-character dividers
+(e.g. an `ActionMultiParts` divider of more than one character) are not
+supported.
+
+Note that `Meta` is merged per tag: a declaration affects all values of the
+tag, including values merged from other actions that never declared it (same
+scoping as `Nospace`).
 
 ## Related Skills
 

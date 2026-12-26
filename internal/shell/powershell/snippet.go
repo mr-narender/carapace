@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 
+	shlex "github.com/carapace-sh/carapace-shlex/v2"
 	"github.com/carapace-sh/carapace/pkg/uid"
 	"github.com/spf13/cobra"
 )
@@ -17,8 +18,7 @@ Function _%v_completer {
     param($wordToComplete, $commandAst, $cursorPosition)
     $commandElements = $commandAst.CommandElements
 
-    # double quoted value works but seems single quoted needs some fixing (e.g. "example 'acti" -> "example acti")
-    $elems = @()
+    $compline = ''
     foreach ($_ in $commandElements) {
       if ($_.Extent.StartOffset -gt $cursorPosition) {
           break
@@ -27,26 +27,21 @@ Function _%v_completer {
       if ($_.Extent.EndOffset -gt $cursorPosition) {
           $t = $t.Substring(0, $_.Extent.Text.get_Length() - ($_.Extent.EndOffset - $cursorPosition))
       }
-
-      if ($t.Substring(0,1) -eq "'"){
-        $t = $t.Substring(1)
+      if ($compline -ne '') {
+          $compline += ' '
       }
-      if ($t.get_Length() -gt 0 -and $t.Substring($t.get_Length()-1) -eq "'"){
-        $t = $t.Substring(0,$t.get_Length()-1)
-      }
-      if ($t.get_Length() -eq 0){
-        $t = '""'
-      }
-      $elems += $t.replace('` + "`" + `,', ',') # quick fix
+      $compline += $t
+    }
+    if ($cursorPosition -gt $commandAst.Extent.EndOffset) {
+      $compline += ' ' * ($cursorPosition - $commandAst.Extent.EndOffset)
     }
 
+    $env:CARAPACE_COMPLINE = $compline
     $completions = @(
-      if (!$wordToComplete) {
-        %v _carapace powershell $($elems| ForEach-Object {$_}) '' | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      } else {
-        %v _carapace powershell $($elems| ForEach-Object {$_}) | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      }
+      %v _carapace powershell | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
     )
+
+    Remove-Item Env:CARAPACE_COMPLINE -ErrorAction SilentlyContinue
 
     if ($completions.count -eq 0) {
       return "" # prevent default file completion
@@ -54,7 +49,7 @@ Function _%v_completer {
 
     $completions
 }
-Register-ArgumentCompleter -Native -ScriptBlock (Get-Item "Function:_%v_completer").ScriptBlock -CommandName '%v'%v,'%v.exe'
+Register-ArgumentCompleter -Native -ScriptBlock (Get-Item "Function:_%v_completer").ScriptBlock -CommandName '%v'%v,%v
 `
 
 const snippetMultiSingle = `using namespace System.Management.Automation
@@ -65,8 +60,7 @@ $_%[2]v_completion = {
     param($wordToComplete, $commandAst, $cursorPosition)
     $commandElements = $commandAst.CommandElements
 
-    # double quoted value works but seems single quoted needs some fixing (e.g. "example 'acti" -> "example acti")
-    $elems = @()
+    $compline = ''
     foreach ($_ in $commandElements) {
       if ($_.Extent.StartOffset -gt $cursorPosition) {
           break
@@ -75,26 +69,21 @@ $_%[2]v_completion = {
       if ($_.Extent.EndOffset -gt $cursorPosition) {
           $t = $t.Substring(0, $_.Extent.Text.get_Length() - ($_.Extent.EndOffset - $cursorPosition))
       }
-
-      if ($t.Substring(0,1) -eq "'"){
-        $t = $t.Substring(1)
+      if ($compline -ne '') {
+          $compline += ' '
       }
-      if ($t.get_Length() -gt 0 -and $t.Substring($t.get_Length()-1) -eq "'"){
-        $t = $t.Substring(0,$t.get_Length()-1)
-      }
-      if ($t.get_Length() -eq 0){
-        $t = '""'
-      }
-      $elems += $t.replace('` + "`" + `,', ',') # quick fix
+      $compline += $t
+    }
+    if ($cursorPosition -gt $commandAst.Extent.EndOffset) {
+      $compline += ' ' * ($cursorPosition - $commandAst.Extent.EndOffset)
     }
 
+    $env:CARAPACE_COMPLINE = $compline
     $completions = @(
-      if (!$wordToComplete) {
-        %[1]v %[3]v _carapace powershell $($elems| ForEach-Object {$_}) '' | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      } else {
-        %[1]v %[3]v _carapace powershell $($elems| ForEach-Object {$_}) | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      }
+      %[1]v %[3]v _carapace powershell | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
     )
+
+    Remove-Item Env:CARAPACE_COMPLINE -ErrorAction SilentlyContinue
 
     if ($completions.count -eq 0) {
       return "" # prevent default file completion
@@ -114,7 +103,7 @@ $_%[1]v_completer = {
     param($wordToComplete, $commandAst, $cursorPosition)
     $commandElements = $commandAst.CommandElements
 
-    $elems = @()
+    $compline = ''
     foreach ($_ in $commandElements) {
       if ($_.Extent.StartOffset -gt $cursorPosition) {
           break
@@ -123,26 +112,21 @@ $_%[1]v_completer = {
       if ($_.Extent.EndOffset -gt $cursorPosition) {
           $t = $t.Substring(0, $_.Extent.Text.get_Length() - ($_.Extent.EndOffset - $cursorPosition))
       }
-
-      if ($t.Substring(0,1) -eq "'"){
-        $t = $t.Substring(1)
+      if ($compline -ne '') {
+          $compline += ' '
       }
-      if ($t.get_Length() -gt 0 -and $t.Substring($t.get_Length()-1) -eq "'"){
-        $t = $t.Substring(0,$t.get_Length()-1)
-      }
-      if ($t.get_Length() -eq 0){
-        $t = '""'
-      }
-      $elems += $t.replace('` + "`" + `,', ',') # quick fix
+      $compline += $t
+    }
+    if ($cursorPosition -gt $commandAst.Extent.EndOffset) {
+      $compline += ' ' * ($cursorPosition - $commandAst.Extent.EndOffset)
     }
 
+    $env:CARAPACE_COMPLINE = $compline
     $completions = @(
-      if (!$wordToComplete) {
-        %[2]v ($elems[0] -replace ('\.exe$', '')) _carapace powershell $($elems| ForEach-Object {$_}) '' | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      } else {
-        %[2]v ($elems[0] -replace ('\.exe$', '')) _carapace powershell $($elems| ForEach-Object {$_}) | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
-      }
+      %[2]v ($commandAst.GetCommandName() -replace ('\.exe$', '')) _carapace powershell | ConvertFrom-Json | ForEach-Object { [CompletionResult]::new($_.CompletionText, $_.ListItemText.replace('` + "`" + `e[', "` + "`" + `e["), [CompletionResultType]::ParameterValue, $_.ToolTip.replace('` + "`" + `e[', "` + "`" + `e[")) }
     )
+
+    Remove-Item Env:CARAPACE_COMPLINE -ErrorAction SilentlyContinue
 
     if ($completions.count -eq 0) {
       return "" # prevent default file completion
@@ -165,15 +149,15 @@ func Snippet(cmd *cobra.Command) string {
 
 // SnippetMulti creates a multi-completer powershell completion script.
 func SnippetMulti(names []string, defaultName string, snippetFuncs string) string {
-	complete := make([]string, len(names))
-	for i, name := range names {
+	complete := make([]string, 0, len(names))
+	for _, name := range names {
 		prefix := " # "
 		if runtime.GOOS == "windows" {
 			prefix = ""
 		}
-		complete[i] = fmt.Sprintf(`Register-ArgumentCompleter -Native -ScriptBlock $_%v_completer -CommandName '%v'%v'%v.exe'`, sanitize(defaultName), name, prefix, name)
+		complete = append(complete, fmt.Sprintf(`Register-ArgumentCompleter -Native -ScriptBlock $_%v_completer -CommandName %v%v%v`, sanitize(defaultName), shlex.Quote(name, shlex.Powershell), prefix, shlex.Quote(name+".exe", shlex.Powershell)))
 	}
-	return fmt.Sprintf(snippetMulti, sanitize(defaultName), uid.Executable(), strings.Join(complete, "\n"), snippetFuncs)
+	return fmt.Sprintf(snippetMulti, sanitize(defaultName), shlex.Quote(uid.Executable(), shlex.Powershell), strings.Join(complete, "\n"), snippetFuncs)
 }
 
 // SnippetSingle creates a single-command powershell completion script.
@@ -181,22 +165,22 @@ func SnippetMulti(names []string, defaultName string, snippetFuncs string) strin
 // (for multi-completer subcommands). When false, the executable is invoked
 // without an explicit command (standalone mode).
 func SnippetSingle(command string, explicitCommand bool) string {
+
 	prefix := " # "
 	if runtime.GOOS == "windows" {
 		prefix = ""
 	}
 
 	if explicitCommand {
-		complete := fmt.Sprintf(`Register-ArgumentCompleter -Native -ScriptBlock $_%v_completion -CommandName '%v'%v'%v.exe'`, sanitize(command), command, prefix, command)
-		return fmt.Sprintf(snippetMultiSingle, uid.Executable(), sanitize(command), command, complete)
+		complete := fmt.Sprintf(`Register-ArgumentCompleter -Native -ScriptBlock $_%v_completion -CommandName %v%v%v`, sanitize(command), shlex.Quote(command, shlex.Powershell), prefix, shlex.Quote(command+".exe", shlex.Powershell))
+		return fmt.Sprintf(snippetMultiSingle, shlex.Quote(uid.Executable(), shlex.Powershell), sanitize(command), shlex.Quote(command, shlex.Powershell), complete)
 	}
 
 	return fmt.Sprintf(snippetOriginal,
 		sanitize(command),
-		uid.Executable(),
-		uid.Executable(),
+		shlex.Quote(uid.Executable(), shlex.Powershell),
 		sanitize(command),
-		command,
+		shlex.Escape(command, shlex.Powershell),
 		prefix,
-		command)
+		shlex.Escape(command+".exe", shlex.Powershell))
 }

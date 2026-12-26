@@ -12,9 +12,9 @@ complete(cmd, args) entry point
   └─ len(args) >= 2 → Perform actual completion
        │
        ├─ Shell-specific patching
-       │   ├─ bash: bash.Patch(args) — re-lex COMP_LINE, handle redirects
-       │   ├─ nushell: nushell.Patch(args) — strip quote delimiters
-       │   └─ cmd-clink: cmd_clink.Patch(args) — re-lex CARAPACE_COMPLINE
+       │   ├─ COMP_LINE set: bash.Patch(args) — re-lex COMP_LINE, handle redirects
+       │   ├─ CARAPACE_COMPLINE set: compline.Patch(args, shell) — re-lex with the calling shell's lexer (shell-format invocations only)
+       │   └─ (later, format-keyed) nushell: strip quote delimiters; cmd-clink: re-lex CARAPACE_COMPLINE
        │
        ├─ traverse(cmd, args[2:]) → (Action, Context)
        │
@@ -28,13 +28,18 @@ complete(cmd, args) entry point
 
 Before traversal, shell-specific patching corrects args that shells pass in ways incompatible with carapace's parser:
 
-| Shell | Patch function | What it does |
-|-------|---------------|-------------|
-| bash | `bash.Patch(args)` | Re-lexes `COMP_LINE`/`COMP_POINT` via `carapace-shlex`; filters out redirects (`>`, `2>`); on `RedirectError`, returns `ActionFiles()`; extracts `wordbreakPrefix` and `compType` as side effects |
-| nushell | `nushell.Patch(args)` | Strips quote delimiters (`"`, `'`, `` ` ``) from args since nushell passes raw quoted strings |
-| cmd-clink | `cmd_clink.Patch(args)` | Re-lexes `CARAPACE_COMPLINE` via `carapace-shlex`; filters redirects like bash |
+| Condition | Patch | What it does |
+|----------|-------|-------------|
+| `COMP_LINE` set | `bash.Patch(args)` | Re-lexes `COMP_LINE`/`COMP_POINT` via `carapace-shlex`; filters out redirects (`>`, `2>`); on `RedirectError`, returns `ActionFiles()`; extracts `wordbreakPrefix` and `compType` as side effects |
+| `CARAPACE_COMPLINE` set | `compline.Patch(args, shell)` | Re-lexes `CARAPACE_COMPLINE` via `carapace-shlex` using the lexer of the shell that passed it; replaces args with the parsed words. Only runs when the shell argument names a supported shell |
+| output format `nushell` | `nushell.Patch(args)` | Strips quote delimiters (`"`, `'`, `` ` ``) from args since nushell passes raw quoted strings |
+| output format `cmd-clink` | `cmd_clink.Patch(args)` | Re-lexes `CARAPACE_COMPLINE` via `carapace-shlex` (cmd format); unsets the env var |
 
-After patching, all `COMP_*` env vars are unset for bash.
+The shell argument only selects the output format and might differ from the calling shell (e.g. when invoked programmatically with a different format), so compline patching resolves the shell as `CARAPACE_SHELL` → shell argument. `CARAPACE_SHELL` is an override for testing the patching behavior of a specific shell; `complete()` assumes it from the shell argument when unset.
+
+`export` invocations (ActionExecute re-entries, Carapace/CarapaceBin bridges) inherit both `CARAPACE_COMPLINE` and the assumed `CARAPACE_SHELL` from the calling shell's environment but pass already-lexed arguments — compline patching is skipped for them (`shell.IsShell(args[0])` gate), otherwise their arguments would be replaced with the words of the caller's command line.
+
+After patching, all `COMP_*` env vars are unset for bash. `CARAPACE_COMPLINE` is left set for the shells whose formatters re-read it at format time (zsh, powershell, bash) to detect the quoting state of the current word: in-process re-entries (ActionExecute) complete before the parent formats, so no earlier unset point is safe for them. The cmd-clink patcher unsets it instead (its formatter never re-reads it). Children are protected by the shell-format gate either way.
 
 ## The `traverse()` State Machine
 

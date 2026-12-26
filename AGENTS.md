@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Carapace is a Go library that provides command argument completion for [spf13/cobra](https://github.com/spf13/cobra)-based CLI applications. It generates shell completion scripts and handles runtime completion callbacks for 12 shells: bash, bash-ble, cmd-clink, elvish, fish, ion, nushell, oil, powershell, tcsh, xonsh, and zsh.
+Carapace is a Go library that provides command argument completion for [spf13/cobra](https://github.com/spf13/cobra)-based CLI applications. It generates shell completion scripts and handles runtime completion callbacks for 11 shells: bash, bash-ble, cmd-clink, elvish, fish, nushell, oil, powershell, tcsh, xonsh, and zsh.
 
 This is the **core library** (`github.com/carapace-sh/carapace`). Companion projects:
 - `carapace-bin` — pre-built completions for 500+ commands
@@ -113,12 +113,14 @@ cobra command invoked with _carapace subcommand
   match/                    Prefix matching (CARAPACE_MATCH env)
   assert/                   Test assertions with myers diff
   cache/ /key/              Cache key types
+  actions/shell/            Completion actions for shell state items (aliases, builtins, functions, jobs, variables)
   condition/                Conditional completion helpers
   ps/                       Shell detection from process tree
   execlog/                  exec.Command wrapper with logging
   util/                     HasVolumePrefix, etc.
   x/                        Cross-package hooks (ClearStorage, Complete)
   xdg/                      XDG directory resolution
+  state/                    Shell state directory (CARAPACE_STATE_DIR: Base, Uid, Snippet, Setup, SetupSelected, Selected, Value, Prune)
   traverse/                 Context type for external traverse callbacks
 
 /example/                    Integration test app (posix mode)
@@ -142,6 +144,7 @@ cobra command invoked with _carapace subcommand
     references/shell-zsh.md      Zsh deep dive
     references/pflag.md          carapace-pflag extensions (from carapace-pflag repo)
     references/bridge.md         carapace-bridge internals (from carapace-bridge repo)
+    references/state.md          State directory: snippet fragments, Prune, security model
   bash/                      Bash shell in-depth reference
     SKILL.md                      Entry point with routing table
     references/completion.md       Bash programmable completion
@@ -185,13 +188,6 @@ cobra command invoked with _carapace subcommand
     references/language.md         Language fundamentals, quoting, variables, builtins
     references/execution.md        Execution model, job control, threading
     references/startup-config.md   Startup, configuration, XDG paths
-  ion/                       Ion shell in-depth reference
-    SKILL.md                      Entry point with routing table
-    references/completion.md       Ion completion system, IonCompleter, carapace integration
-    references/line-editing.md     Liner library, Editor, keymaps, autosuggestions
-    references/language.md         Language fundamentals, sigils, methods, quoting, redirection
-    references/execution.md        Execution model, job control, signals
-    references/startup-config.md   Startup, initrc, keybindings, prompt, history, plugins
   powershell/                PowerShell shell in-depth reference
     SKILL.md                      Entry point with routing table
     references/completion.md       PowerShell tab completion system
@@ -241,7 +237,7 @@ carapace.ActionValues("a", "b", "c").
     Filter("b").
     StyleF(style.ForKeyword).
     Tag("keywords").
-    NoSpace().
+    NoSuffix().
     Usage("some flag")
 ```
 
@@ -293,7 +289,7 @@ sandbox.Command(t, func() *cobra.Command {
 
 ### Assert Package
 
-`assert.Equal(t, expected, actual)` serializes both to JSON and shows a myers diff on mismatch. Expected actions in tests must include all modifiers (Style, NoSpace, Tag, Chdir, Usage) for exact matching.
+`assert.Equal(t, expected, actual)` serializes both to JSON and shows a myers diff on mismatch. Expected actions in tests must include all modifiers (Style, NoSuffix, Tag, Chdir, Usage) for exact matching.
 
 ### Validation
 
@@ -361,14 +357,17 @@ Key env vars (see `internal/env/env.go`):
 - `CARAPACE_NOSPACE` — additional nospace suffixes
 - `CARAPACE_UNFILTERED` — skip prefix filtering
 - `CARAPACE_EXPERIMENTAL` — enable experimental features
-- `CARAPACE_HIDDEN` — show hidden cmds/flags (1=exclude carapace, 2=include)
+- `CARAPACE_HIDDEN` — show hidden items: comma-separated keywords (`hidden`=cmds/flags, `carapace`=`_carapace`, `dotfiles`)
 - `CARAPACE_TOOLTIP` — enable tooltip style
 - `CARAPACE_DESCRIPTION_LENGTH` — max description length (default 80)
+- `CARAPACE_STATE` — state items to capture in generated snippets (`all` or comma-separated names)
+- `CARAPACE_STATE_BASE` / `CARAPACE_STATE_UID` — test-only overrides of the state runtime base and uid
+- `CARAPACE_STATE_DIR` — state directory provided by the calling shell
 - `NO_COLOR` / `CLICOLOR=0` — disable colors
 
 ## Shell Skill Maintenance
 
-Shell integration documentation lives in the `carapace-dev` composite skill (`skills/carapace-dev/`). The generic overview is `references/shell.md` and per-shell deep dives are `references/shell-{name}.md` (bash, bash-ble, oil, zsh, fish, elvish, nushell, xonsh, powershell). The `export` format is covered in `references/export.md` (it is not a shell — it is the raw JSON output of an `InvokedAction` for bridging/embedding/caching). Bash, cmd-clink, elvish, ion, xonsh, fish, powershell, tcsh, oil, and hilbish have their own composite skills (`skills/bash/`, `skills/cmd-clink/`, `skills/elvish/`, `skills/ion/`, `skills/xonsh/`, `skills/fish/`, `skills/powershell/`, `skills/tcsh/`, `skills/oil/`, `skills/hilbish/`) for in-depth shell knowledge beyond carapace integration.
+Shell integration documentation lives in the `carapace-dev` composite skill (`skills/carapace-dev/`). The generic overview is `references/shell.md` and per-shell deep dives are `references/shell-{name}.md` (bash, bash-ble, oil, zsh, fish, elvish, nushell, xonsh, powershell). The `export` format is covered in `references/export.md` (it is not a shell — it is the raw JSON output of an `InvokedAction` for bridging/embedding/caching). Bash, cmd-clink, elvish, xonsh, fish, powershell, tcsh, oil, and hilbish have their own composite skills (`skills/bash/`, `skills/cmd-clink/`, `skills/elvish/`, `skills/xonsh/`, `skills/fish/`, `skills/powershell/`, `skills/tcsh/`, `skills/oil/`, `skills/hilbish/`) for in-depth shell knowledge beyond carapace integration.
 
 ### Structure
 
