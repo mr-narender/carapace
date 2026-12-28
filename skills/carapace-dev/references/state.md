@@ -6,7 +6,7 @@ Reference for carapace's shell state directory mechanism — the `CARAPACE_STATE
 
 | File | Purpose |
 |------|---------|
-| `pkg/state/state.go` | `Value` reader, `Prune` cleanup, guards |
+| `pkg/state/state.go` | `Value` reader, `Prune`/`AwaitPrune` cleanup, guards |
 | `pkg/state/item.go` | Standard state item name constants |
 | `pkg/state/selected.go` | `Selected` / `SetupSelected` — `CARAPACE_STATE` selection |
 | `pkg/actions/shell/` | `ActionAliases`, `ActionBuiltins`, `ActionFunctions`, `ActionJobSpecs`, `ActionVariables` (mirrors carapace-bin's layout), carrying `<shell>://<item>/<value>` uids (`bash://builtin/echo`, …) |
@@ -118,7 +118,7 @@ Note that the scope checks verify only the leaf per-pid directory, the two scope
 - **PID reuse.** A recycled PID within the TTL window may collide with a dead shell's directory; the new shell rewrites the files anyway, so the impact is limited to briefly inheriting old content. There is also a small race where a pruning process decides staleness just before a recycling shell recreates the directory; the shell simply recreates it on the next completion.
 - **Intermediate directory modes.** `mkdir -m 700 -p` applies the mode only to the leaf; the `carapace`, `carapace/state`, and `<uid>` intermediates inherit the umask (typically 0755), so other local users can list open shells' PIDs when the base itself is world-listable. State file content stays protected by the 700 leaf. On windows there is no leaf mode: the leaf inherits the ACLs of the base, which for the per-user profile candidates means content is readable but not writable by other users; the DACL check on the base itself (no write for others) is what keeps planting impossible.
 - **Windows DACL check is conservative, not exact.** Access-denied entries and ACE evaluation order are ignored, so a directory whose effective write access is denied by a deny ACE placed after an allow ACE is rejected (failing safe); CREATOR_OWNER entries are ignored as they only apply to child creation, which itself requires a write grant on the directory. An unreadable DACL counts as writable-by-others and rejects the base.
-- **Async pruning is best-effort.** `Prune` runs in a fire-and-forget goroutine (`complete.go`) and a very fast completion process may exit before it finishes; the next completion retries. This keeps the completion latency unaffected.
+- **Prune is spawned in a goroutine and joined with a bounded wait, only on the initial call from a shell.** The `_carapace` command spawns the scan with `go state.Prune()` before the completion and calls `AwaitPrune` with a bounded timeout (`pruneWaitTimeout`, 10ms) *after* the completion output was written, so stale directories are removed deterministically without delaying the user-visible output. Only shell-format invocations (`args[0]` is a shell name) prune; nested re-invocations in export format (used by bridges and for subcommand resolution, several per keystroke) neither spawn a scan nor join one. The signal channel is created eagerly (not per scan), so the wait can never miss a scan whose goroutine has not been scheduled yet; within one process only the first completion gets a deterministic join, later ones stay best-effort. A scan that hits the timeout is abandoned and retried by the next completion. A plain fire-and-forget goroutine was measured to never get scheduled in a ~3ms completion process, which is why the join exists.
 - **Fixated base or uid can go stale.** The baked base and uid are regenerated only when the snippet is regenerated; if the runtime location or the uid changes afterwards (e.g. dotfiles synced to a machine with a different uid), `mkdir` fails or the read side refuses and state silently degrades until the snippet is regenerated. Passing only a PID (recomputing the path on the Go side) was considered and rejected: the shell still needs the path to write files, and a `_carapace state` subcommand to centralize writes would double the per-completion process spawns.
 
 ## Benchmarks
@@ -127,9 +127,11 @@ Note that the scope checks verify only the leaf per-pid directory, the two scope
 
 ## Prune Behavior
 
-- Triggered at the start of every completion (`complete.go`), asynchronous relative to the completion itself.
+- Spawned on the initial call from a shell (`command.go`): the `_carapace` Run starts the scan in a goroutine before the completion and joins it with a bounded wait (`AwaitPrune`, 10ms) after the completion output was written, so removal is deterministic without delaying the user-visible output. Nested re-invocations in export format (bridges, subcommand resolution — several per keystroke) neither spawn a scan nor join one.
+- Within one process only the first completion gets a deterministic join; later ones (bridges, embedded usage) are best-effort, as the signal channel closes once per process.
 - Only acts above the 16-sibling threshold within the same uid scope; each candidate's full layout (including the `carapace` and `state` scope names), the match with the invoking user's scope and its ownership are re-verified immediately before the removal.
 - A dead shell's directory is removed once its newest state file is older than 15 minutes (`stateTTL`).
+- A scan that hits the wait timeout is abandoned and retried by the next completion.
 - A shell that loses its directory recreates it on the next completion; tmpfs is reclaimed at logout regardless.
 
 ## References
