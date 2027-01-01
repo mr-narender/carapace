@@ -6,7 +6,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/carapace-sh/carapace/internal/shell"
 	"github.com/carapace-sh/carapace/internal/spec"
+	"github.com/carapace-sh/carapace/pkg/state"
 	"github.com/carapace-sh/carapace/pkg/style"
 	"github.com/spf13/cobra"
 )
@@ -25,10 +27,6 @@ func addCompletionCommand(targetCmd *cobra.Command) {
 			LOG.Print(strings.Repeat("-", 80))
 			LOG.Printf("%#v", os.Args)
 
-			if len(args) > 2 && strings.HasPrefix(args[2], "_") {
-				cmd.Hidden = false
-			}
-
 			if !cmd.HasParent() {
 				panic("missing parent command") // this should never happen
 			}
@@ -39,10 +37,20 @@ func addCompletionCommand(targetCmd *cobra.Command) {
 				parentCmd.RemoveCommand(cmd) // don't complete local `_carapace` in standalone mode
 			}
 
+			// only the initial call from a shell prunes; nested re-invocations
+			// (export format, used by bridges and for subcommand resolution)
+			// must not scan
+			prune := len(args) > 0 && shell.IsShell(args[0])
+			if prune {
+				go state.Prune() // scan for stale state directories while the completion proceeds
+			}
 			if s, err := complete(parentCmd, args); err != nil {
 				fmt.Fprintln(io.MultiWriter(parentCmd.OutOrStderr(), LOG.Writer()), err.Error())
 			} else {
 				fmt.Fprintln(io.MultiWriter(parentCmd.OutOrStdout(), LOG.Writer()), s)
+			}
+			if prune {
+				state.AwaitPrune() // stale directories are removed deterministically once the output was written
 			}
 		},
 		FParseErrWhitelist: cobra.FParseErrWhitelist{
@@ -61,7 +69,6 @@ func addCompletionCommand(targetCmd *cobra.Command) {
 			"elvish", "#ffd6c9",
 			"export", style.Default,
 			"fish", "#7ea8fc",
-			"ion", "#0e5d6d",
 			"nushell", "#29d866",
 			"oil", "#373a36",
 			"powershell", "#e8a16f",

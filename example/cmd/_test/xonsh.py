@@ -5,15 +5,23 @@ from xonsh.completers.tools import contextual_command_completer
 def _example_completer(context):
     """carapace completer for example"""
     if context.completing_command('example'):
+        import os
+        carapace_state = os.path.join('/run/user/1000', 'carapace', 'state', '1000', str(os.getpid()))
+        try:
+            os.makedirs(carapace_state, mode=0o700, exist_ok=True)
+            with open(os.path.join(carapace_state, 'aliases'), 'w') as f: f.write('\n'.join(__xonsh__.aliases.keys()))
+            with open(os.path.join(carapace_state, 'builtins'), 'w') as f: f.write('\n'.join(sorted(set(vars(__xonsh__.builtins).keys()) | set(dir(__import__('builtins'))))))
+            with open(os.path.join(carapace_state, 'functions'), 'w') as f: f.write('\n'.join(k for k, v in __xonsh__.ctx.items() if callable(v)))
+            with open(os.path.join(carapace_state, 'variables'), 'w') as f: f.write('\n'.join(__xonsh__.env.keys()))
+        except Exception:
+            pass
+
         from json import loads
         from xonsh.completers.tools import sub_proc_get_output, RichCompletion
-    
-        def fix_prefix(s):
-            """quick fix for partially quoted prefix completion ('prefix',<TAB>)"""
-            return s.translate(str.maketrans('', '', '\'"'))
 
         output, _ = sub_proc_get_output(
-            'example', '_carapace', 'xonsh', *[a.value for a in context.args], fix_prefix(context.prefix)
+            'example', '_carapace', 'xonsh',
+            CARAPACE_COMPLINE=context.words_before_cursor + " " + context.raw_prefix, CARAPACE_STATE_DIR=carapace_state,
         )
 
         try:
@@ -21,7 +29,7 @@ def _example_completer(context):
         except:
             result = {}
         if len(result) == 0:
-            result = {RichCompletion(context.prefix, display=context.prefix, description='', prefix_len=len(context.raw_prefix), append_closing_quote=False)}
+            raise StopIteration
         return result
 
 add_one_completer('example', _example_completer, 'start')

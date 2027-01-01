@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,7 @@ import (
 
 const (
 	CARAPACE_COLOR              = "CARAPACE_COLOR"              // enable color
-	CARAPACE_COMPLINE           = "CARAPACE_COMPLINE"           // TODO
+	CARAPACE_COMPLINE           = "CARAPACE_COMPLINE"           // command line (words up to the cursor) passed by the shell
 	CARAPACE_COVERDIR           = "CARAPACE_COVERDIR"           // coverage directory for sandbox tests
 	CARAPACE_DESCRIPTION_LENGTH = "CARAPACE_DESCRIPTION_LENGTH" // maximum description length
 	CARAPACE_EXPERIMENTAL       = "CARAPACE_EXPERIMENTAL"       // enable experimental features
@@ -23,9 +24,13 @@ const (
 	CARAPACE_MERGEFLAGS         = "CARAPACE_MERGEFLAGS"         // merge flags to single tag group
 	CARAPACE_NOSPACE            = "CARAPACE_NOSPACE"            // nospace suffixes
 	CARAPACE_SANDBOX            = "CARAPACE_SANDBOX"            // mock context for sandbox tests
+	CARAPACE_SHELL              = "CARAPACE_SHELL"              // overrides the assumed calling shell for its consumers (compline patching, shell state actions)
+	CARAPACE_STATE              = "CARAPACE_STATE"              // state items to capture in the generated snippets
+	CARAPACE_STATE_BASE         = "CARAPACE_STATE_BASE"         // overrides the state directory runtime base for tests
+	CARAPACE_STATE_DIR          = "CARAPACE_STATE_DIR"          // directory provided by the calling shell for passing state files
+	CARAPACE_STATE_UID          = "CARAPACE_STATE_UID"          // overrides the state directory uid for tests
 	CARAPACE_TOOLTIP            = "CARAPACE_TOOLTIP"            // enable tooltip style
 	CARAPACE_UNFILTERED         = "CARAPACE_UNFILTERED"         // skip the final filtering step
-	CARAPACE_ZSH_HASH_DIRS      = "CARAPACE_ZSH_HASH_DIRS"      // zsh hash directories
 	CARAPACE_ZSH_STYLE_LIMIT    = "CARAPACE_ZSH_STYLE_LIMIT"    // max values to style in zsh
 	CLICOLOR                    = "CLICOLOR"                    // disable color
 	NO_COLOR                    = "NO_COLOR"                    // disable color
@@ -44,10 +49,6 @@ func Experimental() bool {
 
 func Lenient() bool {
 	return getBool(CARAPACE_LENIENT)
-}
-
-func Hashdirs() string {
-	return os.Getenv(CARAPACE_ZSH_HASH_DIRS)
 }
 
 func ZshStyleLimit() int {
@@ -73,23 +74,22 @@ func Log() bool {
 	return getBool(CARAPACE_LOG)
 }
 
-type hidden int
-
-const (
-	HIDDEN_NONE hidden = iota
-	HIDDEN_EXCLUDE_CARAPACE
-	HIDDEN_INCLUDE_CARAPACE
-)
-
-func Hidden() hidden {
-	switch parsed, _ := strconv.Atoi(os.Getenv(CARAPACE_HIDDEN)); parsed {
-	case 1:
-		return HIDDEN_EXCLUDE_CARAPACE
-	case 2:
-		return HIDDEN_INCLUDE_CARAPACE
-	default: // 0 or error
-		return HIDDEN_NONE
+// hiddenKeywords parses CARAPACE_HIDDEN as a comma-separated set of keywords
+// (`hidden`, `carapace`, `dotfiles`).
+func hiddenKeywords() map[string]bool {
+	keywords := map[string]bool{}
+	for keyword := range strings.SplitSeq(os.Getenv(CARAPACE_HIDDEN), ",") {
+		switch keyword = strings.ToLower(strings.TrimSpace(keyword)); keyword {
+		case "hidden", "carapace", "dotfiles":
+			keywords[keyword] = true
+		}
 	}
+	return keywords
+}
+
+// Hidden reports whether the given CARAPACE_HIDDEN keyword is enabled.
+func Hidden(keyword string) bool {
+	return hiddenKeywords()[keyword]
 }
 
 func CoverDir() string {
@@ -99,7 +99,8 @@ func CoverDir() string {
 func isGoRun() bool {
 	// go 1.24+: /home/rsteube/.cache/go-build/a7/a7883331b606dc3250005f1abdf4d17dea05c9eccf4ece0df5518311a118d211-d/example
 	// go 1.23-: /tmp/go-build1035720725/b001/exe/example
-	return strings.Contains(os.Args[0], "/go-build")
+	// windows:  C:\Users\<user>\AppData\Local\Temp\go-build...\b001\exe\example.exe
+	return strings.Contains(filepath.ToSlash(os.Args[0]), "/go-build")
 }
 
 func Match() string { // see match.Match
@@ -121,8 +122,32 @@ func Tooltip() bool {
 	return getBool(CARAPACE_TOOLTIP)
 }
 
+// Compline returns the command line passed by the calling shell.
 func Compline() string {
 	return os.Getenv(CARAPACE_COMPLINE)
+}
+
+// LookupCompline returns the command line passed by the calling shell,
+// reporting whether it was set at all (even an empty one).
+func LookupCompline() (string, bool) {
+	return os.LookupEnv(CARAPACE_COMPLINE)
+}
+
+// Shell returns the calling shell for its consumers (compline
+// patching, shell state actions).
+func Shell() string {
+	return os.Getenv(CARAPACE_SHELL)
+}
+
+// AssumeShell sets CARAPACE_SHELL to the given calling shell unless the
+// override is already set. The completion entry point calls it with the
+// shell the snippet invoked the command as, so consumers (compline
+// patching, shell state actions) see the calling shell while an
+// explicit CARAPACE_SHELL still takes precedence.
+func AssumeShell(shell string) {
+	if os.Getenv(CARAPACE_SHELL) == "" && shell != "" {
+		_ = os.Setenv(CARAPACE_SHELL, shell)
+	}
 }
 
 func Unfiltered() bool {

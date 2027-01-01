@@ -95,7 +95,8 @@ func TestChdir(t *testing.T) {
 				StyleF(func(s string, sc style.Context) string {
 					return style.ForPath("subdir/file1.txt", sc)
 				}).
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Tag("files"))
 	})
 }
@@ -103,6 +104,7 @@ func TestChdir(t *testing.T) {
 func TestChdirF(t *testing.T) {
 	os.Unsetenv("LS_COLORS")
 	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
+		s.Env("CARAPACE_HIDDEN", "")
 		s.Files(
 			".git/config", "",
 			"file1.txt", "",
@@ -116,7 +118,8 @@ func TestChdirF(t *testing.T) {
 				"subdirB/",
 				"file1.txt",
 			).StyleF(style.ForPath).
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Tag("files").
 				Usage("ChdirF()"))
 
@@ -125,7 +128,8 @@ func TestChdirF(t *testing.T) {
 			carapace.ActionValues(
 				"file3.txt",
 			).StyleF(style.ForPath).
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Tag("files").
 				Usage("ChdirF()"))
 	})
@@ -135,25 +139,25 @@ func TestMultiParts(t *testing.T) {
 	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
 		s.Run("modifier", "--multiparts", "").
 			Expect(carapace.ActionValues("dir/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiParts()"))
 
 		s.Run("modifier", "--multiparts", "dir/").
 			Expect(carapace.ActionValues("subdir1/", "subdir2/").
 				Prefix("dir/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiParts()"))
 
 		s.Run("modifier", "--multiparts", "dir/subdir1/").
 			Expect(carapace.ActionValues("fileA.txt", "fileB.txt").
 				Prefix("dir/subdir1/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiParts()"))
 
 		s.Run("modifier", "--multiparts", "dir/subdir2/").
 			Expect(carapace.ActionValues("fileC.txt").
 				Prefix("dir/subdir2/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiParts()"))
 	})
 }
@@ -171,6 +175,26 @@ func TestNoPrefix(t *testing.T) {
 	})
 }
 
+func TestRemovable(t *testing.T) {
+	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
+		s.Run("modifier", "--removable", "").
+			Expect(carapace.ActionValuesDescribed(
+				"admin@", "the trailing `@` is removable",
+				"localhost", "no structural suffix",
+				"user@", "the trailing `@` is removable",
+			).NoSuffix('@').
+				Removable('@').
+				Usage("Removable()"))
+
+		s.Run("modifier", "--removable", "user").
+			Expect(carapace.ActionValuesDescribed(
+				"user@", "the trailing `@` is removable",
+			).NoSuffix('@').
+				Removable('@').
+				Usage("Removable()"))
+	})
+}
+
 func TestPrefix(t *testing.T) {
 	os.Unsetenv("LS_COLORS")
 	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
@@ -180,7 +204,8 @@ func TestPrefix(t *testing.T) {
 			Expect(carapace.ActionValues("subdir/").
 				StyleF(style.ForPath).
 				Prefix("file://").
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Usage("Prefix()").
 				Tag("files"))
 
@@ -188,7 +213,8 @@ func TestPrefix(t *testing.T) {
 			Expect(carapace.ActionValues("subdir/").
 				StyleF(style.ForPath).
 				Prefix("file://").
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Usage("Prefix()").
 				Tag("files"))
 
@@ -196,9 +222,32 @@ func TestPrefix(t *testing.T) {
 			Expect(carapace.ActionValues("file1.txt").
 				StyleF(style.ForPath).
 				Prefix("file://subdir/").
-				NoSpace('/').
+				NoSuffix('/').
+				Removable('/').
 				Usage("Prefix()").
 				Tag("files"))
+	})
+}
+
+func TestQuote(t *testing.T) {
+	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
+		s.Run("modifier", "--quote", "").
+			Expect(carapace.ActionValues(
+				`1 "one"`,
+				`2 "two"`,
+			).Quote().
+				Usage("Quote()"))
+	})
+}
+
+func TestEscape(t *testing.T) {
+	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
+		s.Run("modifier", "--escape", "").
+			Expect(carapace.ActionValues(
+				`1 "one"`,
+				`2 "two"`,
+			).Escape().
+				Usage("Escape()"))
 	})
 }
 
@@ -232,7 +281,7 @@ func TestFilterParts(t *testing.T) {
 				"two",
 				"three",
 			).Suffix(",").
-				NoSpace(',').
+				NoSuffix(',').
 				Usage("FilterParts()"))
 
 		s.Run("modifier", "--filterparts", "one,").
@@ -240,7 +289,7 @@ func TestFilterParts(t *testing.T) {
 				"two",
 				"three",
 			).Suffix(",").
-				NoSpace(',').
+				NoSuffix(',').
 				Prefix("one,").
 				Usage("FilterParts()"))
 
@@ -248,7 +297,7 @@ func TestFilterParts(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"two",
 			).Suffix(",").
-				NoSpace(',').
+				NoSuffix(',').
 				Prefix("one,three,").
 				Usage("FilterParts()"))
 	})
@@ -261,7 +310,7 @@ func TestMultiPartsP(t *testing.T) {
 				"keys/", "", style.Default,
 				"styles", "list", style.Yellow,
 				"styles/", "", style.Default,
-			).NoSpace('/').
+			).NoSuffix('/').
 				Usage("MultiPartsP()"))
 
 		s.Run("modifier", "--multipartsp", "keys/").
@@ -271,7 +320,7 @@ func TestMultiPartsP(t *testing.T) {
 				"key2",
 				"key2/",
 			).Prefix("keys/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiPartsP()"))
 
 		s.Run("modifier", "--multipartsp", "keys/key1/").
@@ -279,7 +328,7 @@ func TestMultiPartsP(t *testing.T) {
 				"val1",
 				"val2",
 			).Prefix("keys/key1/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiPartsP()"))
 
 		s.Run("modifier", "--multipartsp", "keys/key2/").
@@ -287,7 +336,7 @@ func TestMultiPartsP(t *testing.T) {
 				"val3",
 				"val4",
 			).Prefix("keys/key2/").
-				NoSpace('/').
+				NoSuffix('/').
 				Usage("MultiPartsP()"))
 
 		s.Run("modifier", "--multipartsp", "styles/c").
@@ -301,7 +350,7 @@ func TestMultiPartsP(t *testing.T) {
 				),
 			).ToA().
 				Prefix("styles/").
-				NoSpace('/', 'r').
+				NoSuffix('/', 'r').
 				Usage("MultiPartsP()"))
 	})
 }
@@ -315,7 +364,7 @@ func TestSplit(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Suffix(" ").
 				Usage("Split()"))
 
@@ -324,7 +373,8 @@ func TestSplit(t *testing.T) {
 				"subdir/",
 			).StyleF(style.ForPathExt).
 				Prefix("pos1 ").
-				NoSpace('*').
+				NoSuffix('*').
+				Removable('/').
 				Usage("Split()").
 				Tag("files"))
 
@@ -334,7 +384,7 @@ func TestSplit(t *testing.T) {
 				"--string", "string flag", style.Blue,
 			).Prefix("pos1 ").
 				Suffix(" ").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("Split()").
 				Tag("longhand flags"))
 
@@ -344,7 +394,7 @@ func TestSplit(t *testing.T) {
 				"false", style.Red,
 			).Prefix("pos1 --bool=").
 				Suffix(" ").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("bool flag"))
 
 		s.Run("modifier", "--split", "pos1 \"--bool=").
@@ -353,7 +403,7 @@ func TestSplit(t *testing.T) {
 				"false", style.Red,
 			).Prefix("pos1 \"--bool=").
 				Suffix("\" ").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("bool flag"))
 
 		s.Run("modifier", "--split", "pos1 '--bool=").
@@ -362,7 +412,7 @@ func TestSplit(t *testing.T) {
 				"false", style.Red,
 			).Prefix("pos1 '--bool=").
 				Suffix("' ").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("bool flag"))
 
 		t.Skip("skipping test that don't work yet") // TODO these need to work
@@ -372,7 +422,7 @@ func TestSplit(t *testing.T) {
 			).StyleF(style.ForPathExt).
 				Prefix("pos1 \"").
 				Suffix("\"").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("Split()").
 				Tag("files"))
 
@@ -382,7 +432,7 @@ func TestSplit(t *testing.T) {
 			).StyleF(style.ForPathExt).
 				Prefix("pos1 '").
 				Suffix("'").
-				NoSpace('*').
+				NoSuffix('*').
 				Usage("Split()").
 				Tag("files"))
 	})
@@ -396,7 +446,8 @@ func TestSplitP(t *testing.T) {
 		s.Run("modifier", "--splitp", "pos1>").
 			Expect(carapace.ActionValues(
 				"subdir/",
-			).NoSpace('*').
+			).NoSuffix('*').
+				Removable('/').
 				StyleF(style.ForPath).
 				Prefix("pos1>").
 				Tag("files").
@@ -405,7 +456,8 @@ func TestSplitP(t *testing.T) {
 		s.Run("modifier", "--splitp", "pos1>subdir/").
 			Expect(carapace.ActionValues(
 				"file1.txt",
-			).NoSpace('*').
+			).NoSuffix('*').
+				Removable('/').
 				StyleF(style.ForPath).
 				Prefix("pos1>subdir/").
 				Suffix(" ").
@@ -415,7 +467,7 @@ func TestSplitP(t *testing.T) {
 		s.Run("modifier", "--splitp", "pos1>subdir/file1.txt --b").
 			Expect(carapace.ActionValuesDescribed(
 				"--bool", "bool flag",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("pos1>subdir/file1.txt ").
 				Suffix(" ").
 				Tag("longhand flags").
@@ -424,7 +476,8 @@ func TestSplitP(t *testing.T) {
 		s.Run("modifier", "--splitp", "pos1 1>").
 			Expect(carapace.ActionValues(
 				"subdir/",
-			).NoSpace('*').
+			).NoSuffix('*').
+				Removable('/').
 				StyleF(style.ForPath).
 				Prefix("pos1 1>").
 				Tag("files").
@@ -434,7 +487,7 @@ func TestSplitP(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("<> subdir/file1.txt ").
 				Suffix(" ").
 				Usage("SplitP()"))
@@ -443,7 +496,7 @@ func TestSplitP(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("pos1|").
 				Suffix(" ").
 				Usage("SplitP()"))
@@ -452,7 +505,7 @@ func TestSplitP(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("pos1|&").
 				Suffix(" ").
 				Usage("SplitP()"))
@@ -461,7 +514,7 @@ func TestSplitP(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("pos1 ;").
 				Suffix(" ").
 				Usage("SplitP()"))
@@ -470,7 +523,7 @@ func TestSplitP(t *testing.T) {
 			Expect(carapace.ActionValues(
 				"pos1",
 				"positional1",
-			).NoSpace('*').
+			).NoSuffix('*').
 				Prefix("pos1 | ").
 				Suffix(" ").
 				Usage("SplitP()"))
@@ -484,7 +537,7 @@ func TestUnless(t *testing.T) {
 				"yes",
 				"positive",
 			).Prefix("true:").
-				NoSpace(':').
+				NoSuffix(':').
 				Usage("Unless()"))
 
 		s.Run("modifier", "--unless", "false:").
@@ -492,7 +545,7 @@ func TestUnless(t *testing.T) {
 				"no",
 				"negative",
 			).Prefix("false:").
-				NoSpace(':').
+				NoSuffix(':').
 				Usage("Unless()"))
 	})
 }
@@ -545,7 +598,7 @@ func TestUniqueList(t *testing.T) {
 				"one",
 				"two",
 				"three",
-			).NoSpace().
+			).NoSuffix().
 				Usage("UniqueList()"))
 
 		s.Run("modifier", "--uniquelist", "two,").
@@ -553,7 +606,7 @@ func TestUniqueList(t *testing.T) {
 				"one",
 				"three",
 			).Prefix("two,").
-				NoSpace().
+				NoSuffix().
 				Usage("UniqueList()"))
 	})
 }
@@ -565,7 +618,7 @@ func TestUniqueListF(t *testing.T) {
 				"one",
 				"two",
 				"three",
-			).NoSpace().
+			).NoSuffix().
 				Usage("UniqueListF()"))
 
 		s.Run("modifier", "--uniquelistf", "two,").
@@ -573,7 +626,7 @@ func TestUniqueListF(t *testing.T) {
 				"one",
 				"three",
 			).Prefix("two,").
-				NoSpace().
+				NoSuffix().
 				Usage("UniqueListF()"))
 
 		s.Run("modifier", "--uniquelistf", "two:").
@@ -582,7 +635,7 @@ func TestUniqueListF(t *testing.T) {
 				"2",
 				"3",
 			).Prefix("two:").
-				NoSpace().
+				NoSuffix().
 				Usage("UniqueListF()"))
 
 		s.Run("modifier", "--uniquelistf", "two:1,").
@@ -590,7 +643,7 @@ func TestUniqueListF(t *testing.T) {
 				"one",
 				"three",
 			).Prefix("two:1,").
-				NoSpace().
+				NoSuffix().
 				Usage("UniqueListF()"))
 	})
 }

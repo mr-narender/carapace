@@ -32,7 +32,7 @@ Load the reference that matches your task. When in doubt, load multiple referenc
 | PowerShell, CompletionResult, Register-ArgumentCompleter, commandAst, SGR color, tooltip | [references/shell-powershell.md](references/shell-powershell.md) |
 | Xonsh, RichCompletion, prefix_len, append_closing_quote, contextual_command_completer | [references/shell-xonsh.md](references/shell-xonsh.md) |
 | Style system, XTerm256, TrueColor, ForKeyword, ForPath, ForPathExt, LS_COLORS, style config | [references/style.md](references/style.md) |
-| Bridge, bridgeActions, actionCommand, output parsing, NoSpace detection, shell config, Detect() | [references/bridge.md](references/bridge.md) |
+| Bridge, bridgeActions, actionCommand, output parsing, NoSuffix detection, shell config, Detect() | [references/bridge.md](references/bridge.md) |
 | Storage, global map, mutex, entry, FlagCompletion, PositionalCompletion, PreRun, PreInvoke, storage.get, gotchas | [references/storage.md](references/storage.md) |
 | Sandbox, Command, Package, Action, Files, Reply, Run, Expect, ExpectNot, ClearCache, SANDBOX env, subprocess isolation | [references/sandbox.md](references/sandbox.md) |
 | Batch, Invoke, parallelize, Merge, ToA, invokedBatch, goroutine model, shared Context, parallel invocation | [references/batch.md](references/batch.md) |
@@ -44,6 +44,7 @@ Load the reference that matches your task. When in doubt, load multiple referenc
 | Conditionals, Arch, Os, Executable, File, CompletingPath, UnlessF, Context predicates, pkg/condition | [references/conditionals.md](references/conditionals.md) |
 | _carapace CLI, command.go, addCompletionCommand, spec, style set, export re-invocation, PositionalAnyCompletion, multi-completer, WithSubcommands, WithDefault, WithSnippetFuncs, rewriteArgs, multi.Snippet | [references/command-cli.md](references/command-cli.md) |
 | Mock, Mock struct, NewMock, Dir, Replies, CacheDir, WorkDir, t interface, Reply mechanism, sandbox integration | [references/mock.md](references/mock.md) |
+| State directory, CARAPACE_STATE, CARAPACE_STATE_DIR, Prune, Snippet fragments, Setup catalog, shell state actions, hashdirs, E2BIG, threat model | [references/state.md](references/state.md) |
 
 ## Quick Guide
 
@@ -66,6 +67,7 @@ Load the reference that matches your task. When in doubt, load multiple referenc
 - **How does the _carapace CLI work?** → [references/command-cli.md](references/command-cli.md)
 - **How does multi-completer (one binary, many commands) work?** → [references/command-cli.md](references/command-cli.md)
 - **How does the mock system work?** → [references/mock.md](references/mock.md)
+- **How does the state directory, its snippet fragments, or pruning work?** → [references/state.md](references/state.md)
 
 ## Cross-Project References
 
