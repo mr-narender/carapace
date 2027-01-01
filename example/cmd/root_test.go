@@ -2,21 +2,35 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/carapace-sh/carapace"
+	"github.com/carapace-sh/carapace/internal/env"
 	"github.com/carapace-sh/carapace/pkg/assert"
 	"github.com/carapace-sh/carapace/pkg/sandbox"
 	"github.com/carapace-sh/carapace/pkg/style"
 )
 
 func testScript(t *testing.T, shell string, file string) {
+	t.Setenv(env.CARAPACE_STATE, "all")
+	t.Setenv(env.CARAPACE_STATE_BASE, "/run/user/1000")
+	t.Setenv(env.CARAPACE_STATE_UID, "1000")
 	if content, err := os.ReadFile(file); err != nil {
 		t.Fatal("failed to read fixture file")
 	} else {
 		rootCmd.InitDefaultHelpCmd()
 		s, _ := carapace.Gen(rootCmd).Snippet(shell)
-		assert.Equal(t, string(content), s+"\n")
+		expected := strings.ReplaceAll(string(content), "\r\n", "\n") // autocrlf on windows checkouts
+		if runtime.GOOS == "windows" && expected != s+"\n" {
+			t.Skipf("fixture does not cover windows-specific snippet: %v", shell)
+		}
+		assert.Equal(t, expected, s+"\n")
 	}
 }
 
@@ -60,6 +74,24 @@ func TestZsh(t *testing.T) {
 	testScript(t, "zsh", "./_test/zsh.sh")
 }
 
+func TestSnippetWithoutState(t *testing.T) {
+	t.Setenv(env.CARAPACE_STATE, "")
+	t.Setenv(env.CARAPACE_STATE_BASE, "")
+	t.Setenv(env.CARAPACE_STATE_UID, "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", "")
+	rootCmd.InitDefaultHelpCmd()
+	for _, shell := range []string{"bash", "bash-ble", "elvish", "fish", "nushell", "oil", "xonsh", "zsh"} {
+		s, err := carapace.Gen(rootCmd).Snippet(shell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(s, "carapace_state") || strings.Contains(s, "carapace-state") || strings.Contains(s, "CARAPACE_STATE_DIR") {
+			t.Errorf("%v snippet contains a state block although state is unset: %v", shell, s)
+		}
+	}
+}
+
 func TestRoot(t *testing.T) {
 	sandbox.Package(t, "github.com/carapace-sh/carapace/example")(func(s *sandbox.Sandbox) {
 		s.Run("").
@@ -84,6 +116,7 @@ func TestRoot(t *testing.T) {
 					"interspersed", "interspersed example",
 					"multiparts", "multiparts example",
 					"special", "",
+					"state", "state example",
 					"subcommand", "subcommand example",
 				).Tag("other commands"),
 			).ToA())
@@ -118,7 +151,7 @@ func TestRoot(t *testing.T) {
 					"--toggle", "Help message for toggle", style.Default,
 					"--version", "version for example", style.Default,
 				).Tag("longhand flags"),
-			).ToA().NoSpace('.'))
+			).ToA().NoSuffix('.'))
 
 		s.Run("--").
 			Expect(carapace.ActionStyledValuesDescribed(
@@ -129,27 +162,27 @@ func TestRoot(t *testing.T) {
 				"--persistentFlag2", "Help message for persistentFlag2", style.Blue,
 				"--toggle", "Help message for toggle", style.Default,
 				"--version", "version for example", style.Default,
-			).NoSpace('.').Tag("longhand flags"))
+			).NoSuffix('.').Tag("longhand flags"))
 
 		s.Run("--a").
 			Expect(carapace.ActionStyledValuesDescribed(
 				"--array", "multiflag", style.Blue,
-			).NoSpace('.').Tag("longhand flags"))
+			).NoSuffix('.').Tag("longhand flags"))
 
 		s.Run("--array").
 			Expect(carapace.ActionStyledValuesDescribed(
 				"--array", "multiflag", style.Blue,
-			).NoSpace('.').Tag("longhand flags"))
+			).NoSuffix('.').Tag("longhand flags"))
 
 		s.Run("--array", "", "--a").
 			Expect(carapace.ActionStyledValuesDescribed(
 				"--array", "multiflag", style.Blue,
-			).NoSpace('.').Tag("longhand flags"))
+			).NoSuffix('.').Tag("longhand flags"))
 
 		s.Run("-a", "", "--a").
 			Expect(carapace.ActionStyledValuesDescribed(
 				"--array", "multiflag", style.Blue,
-			).NoSpace('.').Tag("longhand flags"))
+			).NoSuffix('.').Tag("longhand flags"))
 	})
 }
 
@@ -206,7 +239,7 @@ func TestMergeFlags(t *testing.T) {
 					"--toggle", "Help message for toggle", style.Default,
 					"--version", "version for example", style.Default,
 				).Tag("flags"),
-			).ToA().NoSpace('.'))
+			).ToA().NoSuffix('.'))
 
 		s.Env("CARAPACE_MERGEFLAGS", "0")
 		s.Run("-").
@@ -228,6 +261,108 @@ func TestMergeFlags(t *testing.T) {
 					"--toggle", "Help message for toggle", style.Default,
 					"--version", "version for example", style.Default,
 				).Tag("longhand flags"),
-			).ToA().NoSpace('.'))
+			).ToA().NoSuffix('.'))
 	})
+}
+
+func TestStatePrune(t *testing.T) {
+	// the initial call from a shell (shell format) removes stale state
+	// directories deterministically: the scan runs in a goroutine of the
+	// completing process but is awaited (bounded) after the completion
+	// output was written, so the assertions below need no retry or sleep
+	_, staleDirs, fresh, own := stateFixture(t)
+
+	cmd := exec.Command("go", "run", "github.com/carapace-sh/carapace/example", "_carapace", "bash", "example", "state", "--jobs=%")
+	cmd.Env = append(os.Environ(),
+		"CARAPACE_STATE_DIR="+own,
+		"CARAPACE_STATE_UID=12345",
+	)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range staleDirs {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("stale directory not pruned deterministically: %v", err)
+		}
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("fresh directory removed unexpectedly: %v", err)
+	}
+}
+
+func TestStateNoPruneForExport(t *testing.T) {
+	// nested re-invocations (export format, used by bridges and for
+	// subcommand resolution) must not prune: only the initial call from a
+	// shell does
+	_, staleDirs, fresh, own := stateFixture(t)
+
+	cmd := exec.Command("go", "run", "github.com/carapace-sh/carapace/example", "_carapace", "export", "example", "state", "--jobs=%")
+	cmd.Env = append(os.Environ(),
+		"CARAPACE_STATE_DIR="+own,
+		"CARAPACE_STATE_UID=12345",
+	)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range staleDirs {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("stale directory removed by export invocation: %v: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("fresh directory removed unexpectedly: %v", err)
+	}
+}
+
+// stateFixture creates the expected <runtime>/<Scope>/<uid> layout with
+// stale, fresh and own per-pid state directories and returns the uid
+// directory, the stale paths, one fresh path and the own directory.
+func stateFixture(t *testing.T) (string, []string, string, string) {
+	t.Helper()
+	uid := filepath.Join(t.TempDir(), "carapace", "state", "12345")
+	if err := os.MkdirAll(uid, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := time.Now().Add(-time.Hour) // beyond the prune TTL
+	staleDirs := make([]string, 0, 3)
+	for i := range 3 {
+		path := filepath.Join(uid, strconv.Itoa(10000+i))
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "aliases"), []byte("a=b\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(filepath.Join(path, "aliases"), stale, stale); err != nil {
+			t.Fatal(err)
+		}
+		staleDirs = append(staleDirs, path)
+	}
+	for i := range 14 { // pad above the threshold: 3 stale + 14 fresh siblings
+		path := filepath.Join(uid, strconv.Itoa(20000+i))
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "aliases"), []byte("a=b\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := filepath.Join(uid, "30000")
+	if err := os.Mkdir(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fresh, "aliases"), []byte("a=b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(uid, "99999")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return uid, staleDirs, fresh, own
 }

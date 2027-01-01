@@ -22,7 +22,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24'
+          go-version: '1.26'
       
       - name: Generate
         run: go generate ./...
@@ -58,6 +58,48 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+
+  build-windows:
+    runs-on: windows-latest
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+
+      - name: Generate
+        run: go generate ./...
+
+      - name: Test
+        run: go test -v ./... ./example-nonposix/... ./example-multi/...
+
+      - name: Bench
+        run: go test -bench ./...
+
+
+  build-macos:
+    runs-on: macos-latest
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+
+      - name: Generate
+        run: go generate ./...
+
+      - name: Test
+        run: go test -v ./... ./example-nonposix/... ./example-multi/...
+
+      - name: Bench
+        run: go test -bench ./...
 
 
   coveralls:

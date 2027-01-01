@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	shlex "github.com/carapace-sh/carapace-shlex/v2"
 	"github.com/carapace-sh/carapace/internal/common"
 	"github.com/carapace-sh/carapace/internal/env"
+	"github.com/carapace-sh/carapace/internal/shell/compline"
 	"github.com/carapace-sh/carapace/pkg/style"
 	"github.com/carapace-sh/carapace/third_party/github.com/elves/elvish/pkg/ui"
 )
@@ -45,6 +47,11 @@ func ActionRawValues(currentWord string, meta common.Meta, values common.RawValu
 	nocolor := env.ColorDisabled()
 	tooltipEnabled := env.Tooltip()
 
+	// the value replaces the (partially) quoted token as a whole, so it is
+	// quoted via carapace-shlex into a properly quoted one
+	// (e.g. `"embeddedP2 with ` -> `"embeddedP2 with space"`)
+	ctx := compline.Complete(shlex.Powershell)
+
 	vals := make([]completionResult, 0, len(values))
 	for _, val := range values {
 		if val.Value == "" {
@@ -54,9 +61,10 @@ func ActionRawValues(currentWord string, meta common.Meta, values common.RawValu
 		val.Value = sanitizer.Replace(val.Value)
 		nospace := meta.Nospace.Matches(val.Value)
 
-		if strings.ContainsAny(val.Value, ` {}()[]*$?\"|<>&(),;#`+"`") {
-			val.Value = fmt.Sprintf("'%v'", val.Value)
-		}
+		// shlex keeps these inert in argument position, but carapace quotes
+		// them as well: a comma at the word boundary would otherwise corrupt
+		// the argument
+		val.Value = compline.Quote(ctx, shlex.Powershell, `[]*?,#`, val.Value)
 
 		if !nospace {
 			val.Value = val.Value + " "
